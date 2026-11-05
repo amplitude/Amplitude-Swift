@@ -39,10 +39,10 @@ jobs:
 
       - name: Install required platforms
         run: |
+          xcrun simctl list > /dev/null
           for platform in tvOS watchOS visionOS; do
             sudo xcodebuild -downloadPlatform "$platform"
           done
-
 
       - name: Build xcframework
         run: scripts/build_framework.sh
