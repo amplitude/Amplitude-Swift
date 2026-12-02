@@ -70,8 +70,12 @@ internal final class ApplicationLifecyclePlugin: UtilityPlugin, ApplicationLifec
     }
 
     func applicationDidEnterBackground(timestamp: Int64) {
-        amplitude?.onExitForeground(timestamp: timestamp)
+        guard let amplitude else { return }
+        amplitude.onExitForeground(timestamp: timestamp)
         utils?.trackAppBackgroundedEvent()
+        if amplitude.configuration.flushEventsOnClose {
+            amplitude.flush()
+        }
     }
 
     private func trackPendingAppVersion() {
