@@ -118,7 +118,7 @@ class RemnantDataMigration {
             removeFromSource(rowId!)
             return rowId!
         } catch {
-            logger?.error(message: "event migration failed: \(error)")
+            logger?.error(message: "event migration failed: error \(error.logSummary)")
             return -1
         }
     }

@@ -84,7 +84,7 @@ public class EventPipeline: ApplicationLifecycleObserver {
             }
             completion?()
         } catch {
-            logger?.error(message: "Error when storing event: \(error.localizedDescription)")
+            logger?.error(message: "Error when storing event: error \(error.logSummary)")
         }
     }
 
@@ -158,7 +158,7 @@ public class EventPipeline: ApplicationLifecycleObserver {
 
             guard let eventsString = storage.getEventsString(eventBlock: nextEventFile),
                   !eventsString.isEmpty else {
-                logger?.log(message: "Could not read events file: \(nextEventFile)")
+                logger?.log(message: "Could not read events file")
                 // Storage quarantines unreadable files inside getEventsString. Add the
                 // file to skipFiles so this flush chain continues to later files even
                 // if the quarantine rename itself failed, and so we don't revisit it
