@@ -769,8 +769,7 @@ final class EventPipelineTests: XCTestCase {
     func testPipelineReceivesTransitionsDuringLifecycleStartup() throws {
         final class StartupMonitor: ApplicationLifecycle {
             var initiallyInForeground = true
-            override func start() -> Bool {
-                guard super.start() else { return false }
+            override func reconcileInitialState(_ state: InitialState) {
                 if initiallyInForeground {
                     enterForeground()
                     enterBackground()
@@ -778,7 +777,6 @@ final class EventPipelineTests: XCTestCase {
                     enterBackground()
                     enterForeground()
                 }
-                return true
             }
         }
         for initiallyInForeground in [false, true] {
