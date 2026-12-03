@@ -1,3 +1,10 @@
+## [1.20.3](https://github.com/amplitude/Amplitude-Swift/compare/v1.20.2...v1.20.3) (2026-12-03)
+
+
+### Bug Fixes
+
+* update the SDK toolchain to Xcode 26 and Swift tools 6.2 ([53b7faf](https://github.com/amplitude/Amplitude-Swift/commit/53b7faf9a1af9a12461d191e70f8666452290ff3))
+
 ## [1.20.2](https://github.com/amplitude/Amplitude-Swift/compare/v1.20.1...v1.20.2) (2026-12-01)
 
 
