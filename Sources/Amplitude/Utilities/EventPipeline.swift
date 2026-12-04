@@ -84,7 +84,7 @@ public class EventPipeline: ApplicationLifecycleObserver {
             }
             completion?()
         } catch {
-            logger?.error(message: "Error when storing event: error \(error.logSummary)")
+            logger?.error(message: "Error when storing event: error \(error.sanitizedDescription)")
         }
     }
 

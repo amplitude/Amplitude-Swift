@@ -73,8 +73,8 @@ class PersistentStorage: Storage, UploadRequestStateStorage {
             switch key {
             case .EVENTS:
                 if let event = value as? BaseEvent {
-                    let eventStoreFile = getCurrentEventFile()
-                    self.storeEvent(toFile: eventStoreFile, event: event)
+                    let json = try encodeEvent(event)
+                    storeEvent(toFile: getCurrentEventFile(), jsonString: json)
                     if let eventCallback = event.callback, let eventInsertId = event.insertId {
                         eventCallbackMap[eventInsertId] = eventCallback
                     }
@@ -116,9 +116,9 @@ class PersistentStorage: Storage, UploadRequestStateStorage {
         } catch {
             diagnosticsClient?.increment(name: "analytics.events.file.read.failed")
             diagnosticsClient?.recordEvent(name: "analytics.events.file.read.failed", properties: [
-                "error": error.logSummary
+                "error": error.sanitizedDescription
             ])
-            logger?.error(message: "Could not read events file: error \(error.logSummary)")
+            logger?.error(message: "Could not read events file: error \(error.sanitizedDescription)")
             // Quarantine the unreadable file so the upload pipeline can make progress.
             // Without this, the same file blocks every subsequent flush forever.
             quarantineUnreadableFile(eventBlock)
@@ -142,9 +142,9 @@ class PersistentStorage: Storage, UploadRequestStateStorage {
             } catch {
                 diagnosticsClient?.increment(name: "analytics.events.file.quarantine.failed")
                 diagnosticsClient?.recordEvent(name: "analytics.events.file.quarantine.failed", properties: [
-                    "error": error.logSummary
+                    "error": error.sanitizedDescription
                 ])
-                logger?.error(message: "Unable to quarantine unreadable events file: error \(error.logSummary)")
+                logger?.error(message: "Unable to quarantine unreadable events file: error \(error.sanitizedDescription)")
             }
         }
     }
@@ -173,8 +173,8 @@ class PersistentStorage: Storage, UploadRequestStateStorage {
             do {
                 try fileManager.removeItem(atPath: eventBlock.path)
             } catch {
-                diagonostics.addErrorLog("Storage operation failed (error \(error.logSummary))")
-                logger?.error(message: "Storage operation failed (error \(error.logSummary))")
+                diagonostics.addErrorLog("Storage operation failed (error \(error.sanitizedDescription))")
+                logger?.error(message: "Storage operation failed (error \(error.sanitizedDescription))")
             }
         }
     }
@@ -190,8 +190,8 @@ class PersistentStorage: Storage, UploadRequestStateStorage {
             do {
                 try fileManager.removeItem(atPath: eventBlock.path)
             } catch {
-                diagonostics.addErrorLog("Storage operation failed (error \(error.logSummary))")
-                logger?.error(message: "Storage operation failed (error \(error.logSummary))")
+                diagonostics.addErrorLog("Storage operation failed (error \(error.sanitizedDescription))")
+                logger?.error(message: "Storage operation failed (error \(error.sanitizedDescription))")
             }
         }
     }
@@ -416,7 +416,7 @@ extension PersistentStorage {
             do {
                 try fileManager.moveItem(at: legacyFile, to: destinationFile)
             } catch {
-                diagonostics.addErrorLog("Storage operation failed (error \(error.logSummary))")
+                diagonostics.addErrorLog("Storage operation failed (error \(error.sanitizedDescription))")
                 logger?.error(message: "Unable to migrate legacy event file")
             }
         }
@@ -440,8 +440,8 @@ extension PersistentStorage {
                 try mutableStorageUrl.setResourceValues(resourceValues)
                 didExcludeStorageFromBackup = true
             } catch {
-                diagonostics.addErrorLog("Unable to exclude storage directory from backup: \(error.logSummary)")
-                logger?.error(message: "Unable to exclude storage directory from backup (\(error.logSummary))")
+                diagonostics.addErrorLog("Unable to exclude storage directory from backup: \(error.sanitizedDescription)")
+                logger?.error(message: "Unable to exclude storage directory from backup (\(error.sanitizedDescription))")
             }
         }
 
@@ -474,7 +474,16 @@ extension PersistentStorage {
         return storageUrl
     }
 
-    private func storeEvent(toFile file: URL, event: BaseEvent) {
+    private func encodeEvent(_ event: BaseEvent) throws -> String {
+        do {
+            return try event.encodedJSONString().replacingOccurrences(of: PersistentStorage.DELMITER, with: "")
+        } catch {
+            diagonostics.addErrorLog("Could not encode event: \(error.sanitizedDescription)")
+            throw error
+        }
+    }
+
+    private func storeEvent(toFile file: URL, jsonString: String) {
         var storeFile = file
 
         if fileManager.fileExists(atPath: storeFile.path) == false {
@@ -509,15 +518,14 @@ extension PersistentStorage {
             start(file: storeFile)
         }
 
-        let jsonString = event.toString().replacingOccurrences(of: PersistentStorage.DELMITER, with: "")
         do {
             if outputStream == nil {
                 logger?.error(message: "Event output stream is unavailable")
             }
             try outputStream?.write("\(jsonString)\(PersistentStorage.DELMITER)")
         } catch {
-            diagonostics.addErrorLog("Storage operation failed (error \(error.logSummary))")
-            logger?.error(message: "Storage operation failed (error \(error.logSummary))")
+            diagonostics.addErrorLog("Storage operation failed (error \(error.sanitizedDescription))")
+            logger?.error(message: "Storage operation failed (error \(error.sanitizedDescription))")
         }
     }
 
@@ -529,17 +537,18 @@ extension PersistentStorage {
             return
         }
 
+        let encoded = events.compactMap { try? encodeEvent($0) }
+        guard !encoded.isEmpty else { return }
+        let jsonString = encoded.joined(separator: PersistentStorage.DELMITER)
         start(file: storeFile)
-
-        let jsonString = events.map { $0.toString().replacingOccurrences(of: PersistentStorage.DELMITER, with: "")  }.joined(separator: PersistentStorage.DELMITER)
         do {
             if outputStream == nil {
                 logger?.error(message: "Event output stream is unavailable")
             }
             try outputStream?.write("\(jsonString)\(PersistentStorage.DELMITER)")
         } catch {
-            diagonostics.addErrorLog("Storage operation failed (error \(error.logSummary))")
-            logger?.error(message: "Storage operation failed (error \(error.logSummary))")
+            diagonostics.addErrorLog("Storage operation failed (error \(error.sanitizedDescription))")
+            logger?.error(message: "Storage operation failed (error \(error.sanitizedDescription))")
         }
         finish(file: storeFile)
     }
@@ -555,8 +564,8 @@ extension PersistentStorage {
             try stream.create()
             outputStream = stream
         } catch {
-            diagonostics.addErrorLog("Storage operation failed (error \(error.logSummary))")
-            logger?.error(message: "Storage operation failed (error \(error.logSummary))")
+            diagonostics.addErrorLog("Storage operation failed (error \(error.sanitizedDescription))")
+            logger?.error(message: "Storage operation failed (error \(error.sanitizedDescription))")
             outputStream = nil
         }
     }
@@ -569,8 +578,8 @@ extension PersistentStorage {
             try stream.open()
             outputStream = stream
         } catch {
-            diagonostics.addErrorLog("Storage operation failed (error \(error.logSummary))")
-            logger?.error(message: "Storage operation failed (error \(error.logSummary))")
+            diagonostics.addErrorLog("Storage operation failed (error \(error.sanitizedDescription))")
+            logger?.error(message: "Storage operation failed (error \(error.sanitizedDescription))")
             outputStream = nil
         }
     }
@@ -583,8 +592,8 @@ extension PersistentStorage {
         do {
             try outputStream.close()
         } catch {
-            diagonostics.addErrorLog("Storage operation failed (error \(error.logSummary))")
-            logger?.error(message: "Storage operation failed (error \(error.logSummary))")
+            diagonostics.addErrorLog("Storage operation failed (error \(error.sanitizedDescription))")
+            logger?.error(message: "Storage operation failed (error \(error.sanitizedDescription))")
         }
         self.outputStream = nil
 
@@ -616,7 +625,7 @@ extension PersistentStorage {
         do {
             try fileManager.moveItem(at: file, to: updatedFile)
         } catch {
-            diagonostics.addErrorLog("Storage operation failed (error \(error.logSummary))")
+            diagonostics.addErrorLog("Storage operation failed (error \(error.sanitizedDescription))")
             logger?.error(message: "Unable to rename event file")
         }
     }
@@ -647,34 +656,28 @@ extension PersistentStorage {
                 let normalizedContent = "[\(content.trimmingCharacters(in: ["[", ",", "]"]))]"
                 let events = BaseEvent.fromArrayString(jsonString: normalizedContent)
                 if events != nil {
-                    migrateFile(file: file, events: events!)
+                    try migrateFile(file: file, events: events!)
                 }
                 if file.pathExtension != "" {
                     finish(file: file)
                 }
                 migrateFileName(file)
             } catch {
-                diagonostics.addErrorLog("Error migrating event file (\(storeKind) store): error \(error.logSummary)")
-                logger?.error(message: "Storage operation failed (error \(error.logSummary))")
+                diagonostics.addErrorLog("Error migrating event file (\(storeKind) store): error \(error.sanitizedDescription)")
+                logger?.error(message: "Storage operation failed (error \(error.sanitizedDescription))")
             }
         }
         userDefaults?.setValue(2, forKey: self.storageVersionKey)
     }
 
-    private func migrateFile(file: URL, events: [BaseEvent]) {
+    private func migrateFile(file: URL, events: [BaseEvent]) throws {
         guard fileManager.fileExists(atPath: file.path) == true else {
             diagonostics.addErrorLog("Event file to migrate no longer exists")
             return
         }
 
-        do {
-            let jsonString = events.map { $0.toString().replacingOccurrences(of: PersistentStorage.DELMITER, with: "")  }.joined(separator: PersistentStorage.DELMITER)
-            let finalString = "\(jsonString)\(PersistentStorage.DELMITER)"
-            try finalString.write(to: file, atomically: true, encoding: .utf8)
-        } catch {
-            diagonostics.addErrorLog("Storage operation failed (error \(error.logSummary))")
-            logger?.error(message: "Storage operation failed (error \(error.logSummary))")
-        }
+        let jsonString = try events.map(encodeEvent).joined(separator: PersistentStorage.DELMITER)
+        try (jsonString + PersistentStorage.DELMITER).write(to: file, atomically: true, encoding: .utf8)
     }
 
     private func migrateFileName(_ file: URL) {
@@ -685,7 +688,7 @@ extension PersistentStorage {
         do {
             try fileManager.moveItem(at: file, to: fileNameV2)
         } catch {
-            diagonostics.addErrorLog("Storage operation failed (error \(error.logSummary))")
+            diagonostics.addErrorLog("Storage operation failed (error \(error.sanitizedDescription))")
             logger?.error(message: "Unable to migrate event file")
         }
     }
@@ -697,10 +700,10 @@ extension PersistentStorage {
             if currentString.isEmpty {
                 return
             }
-            if let event = BaseEvent.fromString(jsonString: String($0)) {
-                events.append(event)
-            } else {
-                diagonostics.addMalformedEvent(String($0))
+            do {
+                events.append(try BaseEvent.fromString(jsonString: currentString))
+            } catch {
+                diagonostics.addMalformedEvent(error)
             }
         }
         return eventsToJSONString(events: events)
@@ -716,18 +719,19 @@ extension PersistentStorage {
                 result = printed
             }
         } catch {
-            diagonostics.addErrorLog("Storage operation failed (error \(error.logSummary))")
+            diagonostics.addErrorLog("Storage operation failed (error \(error.sanitizedDescription))")
         }
         return result
     }
 
     private func readV1File(content: String) -> String {
-        var result = ""
         let normalizedContent = "[\(content.trimmingCharacters(in: ["[", ",", "]"]))]"
-        let events = BaseEvent.fromArrayString(jsonString: normalizedContent)
-        if events != nil {
-            result = normalizedContent
+        do {
+            _ = try JSONDecoder().decode([BaseEvent].self, from: Data(normalizedContent.utf8))
+            return normalizedContent
+        } catch {
+            diagonostics.addMalformedEvent(error)
+            return ""
         }
-        return result
     }
 }

@@ -7,6 +7,12 @@
 
 import Foundation
 
+#if AMPLITUDE_DISABLE_UIKIT
+@_spi(Internal) import AmplitudeCoreNoUIKit
+#else
+@_spi(Internal) import AmplitudeCore
+#endif
+
 public class Diagnostics {
     private static let MAX_ERROR_LOGS = 10
 
@@ -14,9 +20,9 @@ public class Diagnostics {
 
     private let lock = NSLock()
 
-    func addMalformedEvent(_ event: String) {
+    func addMalformedEvent(_ error: Error) {
         // Malformed JSON may still contain complete identifiers and event properties.
-        addErrorLog("Malformed event JSON discarded")
+        addErrorLog("Malformed event JSON discarded: \(error.sanitizedDescription)")
     }
 
     func addErrorLog(_ log: String) {

@@ -31,6 +31,44 @@ final class PersistentStorageTests: XCTestCase {
         XCTAssertFalse(storage.uploadRequestPending)
     }
 
+    func testEncodingFailureSkipsOnlyTheInvalidEventAndItsCallback() throws {
+        let diagnostics = Diagnostics()
+        let storage = PersistentStorage(storagePrefix: UUID().uuidString, logger: nil, diagonostics: diagnostics,
+                                        diagnosticsClient: nil)
+        defer { storage.reset() }
+
+        try storage.write(key: .EVENTS, value: BaseEvent(eventType: "before"))
+        let invalid = BaseEvent(price: .nan, eventType: "private-event")
+        invalid.insertId = "private-insert-id"
+        invalid.callback = { _, _, _ in XCTFail("Invalid event was uploaded") }
+        XCTAssertThrowsError(try storage.write(key: .EVENTS, value: invalid))
+        XCTAssertNil(storage.getEventCallback(insertId: "private-insert-id"))
+        try storage.write(key: .EVENTS, value: BaseEvent(eventType: "after"))
+        storage.rollover()
+
+        let files: [URL] = try XCTUnwrap(storage.read(key: .EVENTS))
+        XCTAssertEqual(files.count, 1)
+        let file = try XCTUnwrap(files.first)
+        let records = try String(contentsOf: file, encoding: .utf8)
+            .components(separatedBy: PersistentStorage.DELMITER).filter { !$0.isEmpty }
+        let names = try records.map { try BaseEvent.fromString(jsonString: $0).eventType }
+        XCTAssertEqual(names, ["before", "after"])
+        XCTAssertEqual(diagnostics.extractDiagnosticsToString(),
+                       "{\"error_logs\":[\"Could not encode event: EncodingError.invalidValue at price\"]}")
+    }
+
+    func testStoredEventWithInvalidPlanLogsTheModelPath() throws {
+        let diagnostics = Diagnostics()
+        let storage = PersistentStorage(storagePrefix: UUID().uuidString, logger: nil, diagonostics: diagnostics,
+                                        diagnosticsClient: nil)
+        defer { storage.reset() }
+        let file = storage.getEventsStorageDirectory().appendingPathComponent("v2-0")
+        try #"{"event_type":"private-name","plan":{"version":3}}"#.write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertEqual(storage.getEventsString(eventBlock: file), "[]")
+        XCTAssertEqual(diagnostics.extractDiagnosticsToString(),
+                       "{\"error_logs\":[\"Malformed event JSON discarded: DecodingError.typeMismatch at plan.version\"]}")
+    }
+
     func testStorageFailureDoesNotLogFilePathsOrErrorDescriptions() {
         let logger = CapturingLogger()
         let diagnostics = Diagnostics()
@@ -41,11 +79,11 @@ final class PersistentStorageTests: XCTestCase {
         let missingFile = storage.getEventsStorageDirectory().appendingPathComponent("private-event-name")
         storage.remove(eventBlock: missingFile)
         let messages = logger.messages.joined()
-        XCTAssertTrue(messages.contains("domain=\(NSCocoaErrorDomain), code="))
+        XCTAssertTrue(messages.contains("\(NSCocoaErrorDomain) ("))
         XCTAssertFalse(messages.contains(prefix))
         XCTAssertFalse(messages.contains(missingFile.lastPathComponent))
         let metadata = diagnostics.extractDiagnosticsToString() ?? ""
-        XCTAssertTrue(metadata.contains("domain=\(NSCocoaErrorDomain), code="))
+        XCTAssertTrue(metadata.contains("\(NSCocoaErrorDomain) ("))
         XCTAssertFalse(metadata.contains(prefix))
         XCTAssertFalse(metadata.contains(missingFile.lastPathComponent))
     }
@@ -295,7 +333,7 @@ final class PersistentStorageTests: XCTestCase {
         let decodedEvents = BaseEvent.fromArrayString(jsonString: eventString!)
         XCTAssertEqual(decodedEvents!.count, 1)
         XCTAssertEqual(self.diagonostics.extractDiagnosticsToString(),
-                       "{\"error_logs\":[\"Malformed event JSON discarded\"]}")
+                       "{\"error_logs\":[\"Malformed event JSON discarded: DecodingError.dataCorrupted\"]}")
         persistentStorage.reset()
    }
 

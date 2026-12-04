@@ -1,5 +1,11 @@
 import Foundation
 
+#if AMPLITUDE_DISABLE_UIKIT
+@_spi(Internal) import AmplitudeCoreNoUIKit
+#else
+@_spi(Internal) import AmplitudeCore
+#endif
+
 class StoragePrefixMigration {
     let source: PersistentStorage
     let destination: PersistentStorage
@@ -54,7 +60,7 @@ class StoragePrefixMigration {
             do {
                 try fileManager.moveItem(atPath: sourceEventFile.path, toPath: destinationEventFile)
             } catch {
-                logger?.warn(message: "Can't move legacy event file: error \(error.logSummary)")
+                logger?.warn(message: "Can't move legacy event file: error \(error.sanitizedDescription)")
             }
         }
     }
@@ -69,14 +75,14 @@ class StoragePrefixMigration {
             do {
                 try destination.write(key: key, value: sourceValue)
             } catch {
-                logger?.warn(message: "can't write destination \(key): error \(error.logSummary)")
+                logger?.warn(message: "can't write destination \(key): error \(error.sanitizedDescription)")
             }
         }
 
         do {
             try source.write(key: key, value: nil)
         } catch {
-            logger?.warn(message: "can't write source \(key): error \(error.logSummary)")
+            logger?.warn(message: "can't write source \(key): error \(error.sanitizedDescription)")
         }
     }
 
@@ -90,14 +96,14 @@ class StoragePrefixMigration {
             do {
                 try destination.write(key: key, value: sourceValue)
             } catch {
-                logger?.warn(message: "can't write destination \(key): error \(error.logSummary)")
+                logger?.warn(message: "can't write destination \(key): error \(error.sanitizedDescription)")
             }
         }
 
         do {
             try source.write(key: key, value: nil)
         } catch {
-            logger?.warn(message: "can't clear source \(key): error \(error.logSummary)")
+            logger?.warn(message: "can't clear source \(key): error \(error.sanitizedDescription)")
         }
     }
 

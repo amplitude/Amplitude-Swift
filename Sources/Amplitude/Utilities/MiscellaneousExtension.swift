@@ -37,14 +37,3 @@ extension CGRect {
     }
 }
 #endif
-
-extension Error {
-    /// A log- and diagnostics-safe summary of this error: its NSError domain and code only.
-    ///
-    /// Never log `localizedDescription`, `userInfo` or the error itself: they can contain file paths,
-    /// URLs, payloads or server responses. Matches the format of AmplitudeCore's `SanitizedError`.
-    var logSummary: String {
-        let nsError = self as NSError
-        return "domain=\(nsError.domain), code=\(nsError.code)"
-    }
-}

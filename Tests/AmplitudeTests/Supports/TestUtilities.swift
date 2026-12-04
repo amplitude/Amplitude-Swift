@@ -473,3 +473,14 @@ final class CapturingLogger: Logger, @unchecked Sendable {
     func log(message: String) { capture(message) }
     func debug(message: String) { capture(message) }
 }
+
+extension BaseEvent {
+    func toString(file: StaticString = #filePath, line: UInt = #line) -> String {
+        do {
+            return try encodedJSONString()
+        } catch {
+            XCTFail("Could not encode event fixture: \(error)", file: file, line: line)
+            return ""
+        }
+    }
+}

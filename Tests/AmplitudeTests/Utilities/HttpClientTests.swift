@@ -68,6 +68,8 @@ final class HttpClientTests: XCTestCase {
 
     func testRequestConstructionFailureUsesCallbackQueue() {
         configuration.serverUrl = "local host"
+        let logger = CapturingLogger()
+        configuration.loggerProvider = logger
         let queue = DispatchQueue(label: "http-failure-test")
         let key = DispatchSpecificKey<Bool>()
         queue.setSpecific(key: key, value: true)
@@ -80,6 +82,8 @@ final class HttpClientTests: XCTestCase {
         }
         XCTAssertNil(cancellation)
         wait(for: [completed], timeout: 3)
+        XCTAssertTrue(logger.messages.contains("Failed to construct request: Exception: invalid URL"))
+        XCTAssertFalse(logger.messages.joined().contains("local host"))
     }
 
     func testFailedResponseDoesNotLogBodyAndPreservesErrorData() {
@@ -196,9 +200,9 @@ final class HttpClientTests: XCTestCase {
     func testGetResponseDataWithDiagnostic() {
         let httpClient = FakeHttpClient(configuration: configuration, diagnostics: diagonostics, serverZone: configuration.serverZone)
         let event = BaseEvent(userId: "unit-test user", eventType: "unit-test event")
-        diagonostics.addMalformedEvent("malformed event")
+        diagonostics.addMalformedEvent(DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "private-event")))
         let expectedRequestPayload: Data? = """
-            {"api_key":"testApiKey","client_upload_time":"2023-10-24T18:16:24.000Z","events":[\(event.toString())],"request_metadata":{"sdk":{"error_logs":["Malformed event JSON discarded"]}}}
+            {"api_key":"testApiKey","client_upload_time":"2023-10-24T18:16:24.000Z","events":[\(event.toString())],"request_metadata":{"sdk":{"error_logs":["Malformed event JSON discarded: DecodingError.dataCorrupted"]}}}
             """.data(using: .utf8)
         let (result, isGzipEncoded) = httpClient.getRequestData(events: "[\(event.toString())]")
 
@@ -251,14 +255,14 @@ final class HttpClientTests: XCTestCase {
         return logger.messages
     }
 
-    func testFailedResponseLogMasksApiKeyAndDropsUnlistedFields() {
+    func testFailedResponseLogIdentifiesInvalidApiKeyAndDropsUnlistedFields() {
         let body = """
             {"code":400,"error":"Invalid API key: testApiKey","echo":"\(Self.sensitiveMarker)"}
             """
         let messages = uploadAndCaptureLogs(statusCode: 400, headers: ["Content-Type": "application/json"], body: body)
 
-        XCTAssertTrue(messages.contains { $0.contains("code 400") && $0.contains("error: Invalid API key: ***") },
-                      "expected masked error, got: \(messages)")
+        XCTAssertTrue(messages.contains { $0.contains("code 400") && $0.contains("error: Invalid API key") },
+                      "expected invalid-key category, got: \(messages)")
         XCTAssertFalse(messages.contains { $0.contains("testApiKey") }, "API key leaked into logs: \(messages)")
         XCTAssertFalse(messages.contains { $0.contains(Self.sensitiveMarker) }, "body leaked into logs: \(messages)")
     }
@@ -272,6 +276,18 @@ final class HttpClientTests: XCTestCase {
         XCTAssertFalse(messages.contains { $0.contains(Self.sensitiveMarker) }, "body leaked into logs: \(messages)")
     }
 
+    func testFailedResponseOmitsArbitraryErrorFieldNamesAndContentType() throws {
+        let marker = Self.sensitiveMarker
+        let body = """
+            {"error":"proxy echoed \(marker)","missing_field":"\(marker)",
+             "events_with_invalid_fields":{"\(marker)":[0],"price":[1],"device_id":["\(marker)"]}}
+            """
+        let response = try XCTUnwrap(HTTPURLResponse(url: URL(string: "https://example.com")!, statusCode: 400,
+            httpVersion: nil, headerFields: ["Content-Type": "application/x-\(marker); token=\(marker)"]))
+        XCTAssertEqual(AnalyticsHttpClient.describeFailedResponse(response, data: Data(body.utf8)),
+                       "Response failed with code 400 (other, \(body.utf8.count) bytes): events_with_invalid_fields: price (1 events)")
+    }
+
     func testDescribeFailedResponseSummarizesInvalidFieldsWithoutValues() {
         let body = """
             {"code":400,"error":"Request missing required field","missing_field":"api_key",
@@ -283,13 +299,39 @@ final class HttpClientTests: XCTestCase {
                                        httpVersion: nil,
                                        headerFields: ["Content-Type": "application/json"])!
 
-        let description = AnalyticsHttpClient.describeFailedResponse(response, data: Data(body.utf8), apiKey: "testApiKey")
+        let description = AnalyticsHttpClient.describeFailedResponse(response, data: Data(body.utf8))
 
         XCTAssertEqual(description,
                        "Response failed with code 400 (application/json, \(body.utf8.count) bytes): "
                        + "error: Request missing required field; missing_field: api_key; "
                        + "events_with_invalid_fields: device_id (1 events), time (2 events); "
                        + "events_with_missing_fields: event_type (1 events)")
+    }
+
+    func testCustomTransportURLCodeMarksOfflineAndPreservesOriginalError() {
+        struct Disconnected: CustomNSError {
+            static let errorDomain = NSURLErrorDomain
+            let errorCode = NSURLErrorNetworkConnectionLost
+            var errorUserInfo: [String: Any] { [NSLocalizedDescriptionKey: "private-transport-detail"] }
+        }
+
+        let logger = CapturingLogger()
+        let config = Configuration(apiKey: "testApiKey", logLevel: .debug, loggerProvider: logger, offline: false,
+                                   httpClient: ClosureHttpClient { _ in throw Disconnected() })
+        let client = AnalyticsHttpClient(configuration: config, diagnostics: diagonostics, serverZone: config.serverZone)
+        let completed = expectation(description: "custom transport failure")
+        _ = client.upload(events: "[]") { result in
+            if case .failure(let error) = result {
+                XCTAssertTrue(error is Disconnected)
+            } else {
+                XCTFail("Expected transport failure")
+            }
+            completed.fulfill()
+        }
+        waitForExpectations(timeout: 3)
+        XCTAssertEqual(config.offline, true)
+        XCTAssertTrue(logger.messages.contains { $0.contains("Disconnected") })
+        XCTAssertFalse(logger.messages.joined().contains("private-transport-detail"))
     }
 
     func testUploadWithCannotConnectToHostError() {

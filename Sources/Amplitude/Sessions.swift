@@ -1,7 +1,7 @@
 #if AMPLITUDE_DISABLE_UIKIT
-import AmplitudeCoreNoUIKit
+@_spi(Internal) import AmplitudeCoreNoUIKit
 #else
-import AmplitudeCore
+@_spi(Internal) import AmplitudeCore
 #endif
 import Foundation
 
@@ -30,7 +30,7 @@ public class Sessions {
             do {
                 try storage.write(key: StorageKey.PREVIOUS_SESSION_ID, value: newValue)
             } catch {
-                context.logger.warn(message: "Can't write PREVIOUS_SESSION_ID to storage: error \(error.logSummary)")
+                context.logger.warn(message: "Can't write PREVIOUS_SESSION_ID to storage: error \(error.sanitizedDescription)")
             }
             timeline.apply {
                 $0.onSessionIdChanged(newValue)
@@ -48,7 +48,7 @@ public class Sessions {
             do {
                 try storage.write(key: StorageKey.LAST_EVENT_ID, value: _lastEventId)
             } catch {
-                context.logger.warn(message: "Can't write LAST_EVENT_ID to storage: error \(error.logSummary)")
+                context.logger.warn(message: "Can't write LAST_EVENT_ID to storage: error \(error.sanitizedDescription)")
             }
         }
     }
@@ -61,7 +61,7 @@ public class Sessions {
             do {
                 try storage.write(key: StorageKey.LAST_EVENT_TIME, value: _lastEventTime)
             } catch {
-                context.logger.warn(message: "Can't write LAST_EVENT_TIME to storage: error \(error.logSummary)")
+                context.logger.warn(message: "Can't write LAST_EVENT_TIME to storage: error \(error.sanitizedDescription)")
             }
         }
     }
