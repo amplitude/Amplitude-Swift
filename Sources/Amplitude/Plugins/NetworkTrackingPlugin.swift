@@ -310,7 +310,7 @@ class NetworkTrackingPlugin: UtilityPlugin, NetworkTaskListener {
                 NetworkSwizzler.shared.addListener(self)
             }
         } catch {
-            logger?.error(message: "NetworkTrackingPlugin: Failed to parse options: error code \((error as NSError).code)")
+            logger?.error(message: "NetworkTrackingPlugin: Failed to parse options: error \(error.logSummary)")
             optOut = true
             NetworkSwizzler.shared.removeListener(self)
         }

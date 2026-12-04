@@ -32,7 +32,7 @@ final class HttpClientTests: XCTestCase {
             }
             return (Data(#"{"configs":{}}"#.utf8), response)
         }))
-        let client = AnalyticsHttpClient(configuration: config, diagnostics: diagonostics)
+        let client = AnalyticsHttpClient(configuration: config, diagnostics: diagonostics, serverZone: config.serverZone)
         _ = client.upload(events: "[]") { result in
             XCTAssertEqual(try? result.get(), 200)
             completed.fulfill()
@@ -54,7 +54,7 @@ final class HttpClientTests: XCTestCase {
                 throw URLError(.timedOut)
             }, onCancel: { cancelled.fulfill() })
         }))
-        let client = AnalyticsHttpClient(configuration: config, diagnostics: diagonostics)
+        let client = AnalyticsHttpClient(configuration: config, diagnostics: diagonostics, serverZone: config.serverZone)
         let cancel = client.upload(events: "[]") { result in
             guard case .failure(let error) = result else { return XCTFail("Expected cancellation") }
             XCTAssertEqual((error as? URLError)?.code, .cancelled)
@@ -66,6 +66,22 @@ final class HttpClientTests: XCTestCase {
         wait(for: [cancelled, completed], timeout: 3)
     }
 
+    func testRequestConstructionFailureUsesCallbackQueue() {
+        configuration.serverUrl = "local host"
+        let queue = DispatchQueue(label: "http-failure-test")
+        let key = DispatchSpecificKey<Bool>()
+        queue.setSpecific(key: key, value: true)
+        let completed = expectation(description: "request construction failure on callback queue")
+        let client = AnalyticsHttpClient(configuration: configuration, diagnostics: diagonostics, callbackQueue: queue, serverZone: configuration.serverZone)
+        let cancellation = client.upload(events: "[]") { result in
+            XCTAssertEqual(DispatchQueue.getSpecific(key: key), true)
+            guard case .failure = result else { return XCTFail("Expected invalid URL failure") }
+            completed.fulfill()
+        }
+        XCTAssertNil(cancellation)
+        wait(for: [completed], timeout: 3)
+    }
+
     func testFailedResponseDoesNotLogBodyAndPreservesErrorData() {
         let logger = CapturingLogger()
         let marker = "private-response-user@example.com"
@@ -75,7 +91,7 @@ final class HttpClientTests: XCTestCase {
             let response = HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!
             return (Data(marker.utf8), response)
         }))
-        _ = AnalyticsHttpClient(configuration: config, diagnostics: diagonostics).upload(events: "[]") { result in
+        _ = AnalyticsHttpClient(configuration: config, diagnostics: diagonostics, serverZone: config.serverZone).upload(events: "[]") { result in
             guard case .failure(let error) = result,
                   case AnalyticsHttpClient.Exception.httpError(let code, let data) = error else {
                 XCTFail("Expected HTTP error")
@@ -99,7 +115,7 @@ final class HttpClientTests: XCTestCase {
         let completed = expectation(description: "transport failure")
         let config = Configuration(apiKey: "testApiKey", logLevel: .debug, loggerProvider: logger,
                                    enableDiagnostics: false, httpClient: ClosureHttpClient({ _ in throw failure }))
-        _ = AnalyticsHttpClient(configuration: config, diagnostics: diagonostics).upload(events: "[]") { result in
+        _ = AnalyticsHttpClient(configuration: config, diagnostics: diagonostics, serverZone: config.serverZone).upload(events: "[]") { result in
             guard case .failure(let error) = result else {
                 XCTFail("Expected transport failure")
                 completed.fulfill()
@@ -114,7 +130,7 @@ final class HttpClientTests: XCTestCase {
     }
 
     func testGetUrlWithDefault() {
-        let httpClient = AnalyticsHttpClient(configuration: configuration, diagnostics: diagonostics)
+        let httpClient = AnalyticsHttpClient(configuration: configuration, diagnostics: diagonostics, serverZone: configuration.serverZone)
         XCTAssertEqual(httpClient.getUrl(), Constants.DEFAULT_API_HOST)
     }
 
@@ -146,14 +162,14 @@ final class HttpClientTests: XCTestCase {
     func testGetUrlWithCustomUrl() {
         let customUrl = "https//localhost.test"
         configuration.serverUrl = customUrl
-        let httpClient = AnalyticsHttpClient(configuration: configuration, diagnostics: diagonostics)
+        let httpClient = AnalyticsHttpClient(configuration: configuration, diagnostics: diagonostics, serverZone: configuration.serverZone)
         XCTAssertEqual(httpClient.getUrl(), customUrl)
     }
 
     func testGetRequestWithInvalidUrl() {
         let invalidUrl = "local host"
         configuration.serverUrl = invalidUrl
-        let httpClient = AnalyticsHttpClient(configuration: configuration, diagnostics: diagonostics)
+        let httpClient = AnalyticsHttpClient(configuration: configuration, diagnostics: diagonostics, serverZone: configuration.serverZone)
 
         XCTAssertThrowsError(try httpClient.getRequest(isGzipEncoded: false)) { error in
             guard case AnalyticsHttpClient.Exception.invalidUrl(let url) = error else {
@@ -164,7 +180,7 @@ final class HttpClientTests: XCTestCase {
     }
 
     func testGetRequestData() {
-        let httpClient = FakeHttpClient(configuration: configuration, diagnostics: diagonostics)
+        let httpClient = FakeHttpClient(configuration: configuration, diagnostics: diagonostics, serverZone: configuration.serverZone)
         let event = BaseEvent(userId: "unit-test user", eventType: "unit-test event")
 
         let expectedRequestPayload = """
@@ -178,7 +194,7 @@ final class HttpClientTests: XCTestCase {
     }
 
     func testGetResponseDataWithDiagnostic() {
-        let httpClient = FakeHttpClient(configuration: configuration, diagnostics: diagonostics)
+        let httpClient = FakeHttpClient(configuration: configuration, diagnostics: diagonostics, serverZone: configuration.serverZone)
         let event = BaseEvent(userId: "unit-test user", eventType: "unit-test event")
         diagonostics.addMalformedEvent("malformed event")
         let expectedRequestPayload: Data? = """
@@ -196,7 +212,7 @@ final class HttpClientTests: XCTestCase {
             return (Data("Invalid API key: testApiKey".utf8),
                     HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!)
         })
-        let httpClient = AnalyticsHttpClient(configuration: configuration, diagnostics: diagonostics)
+        let httpClient = AnalyticsHttpClient(configuration: configuration, diagnostics: diagonostics, serverZone: configuration.serverZone)
         let asyncExpectation = expectation(description: "Async function")
         let event1 = BaseEvent(userId: "unit-test user", deviceId: "unit-test device", eventType: "unit-test event")
         _ = httpClient.upload(events: "[\(event1.toString())]") { result in
@@ -213,13 +229,76 @@ final class HttpClientTests: XCTestCase {
         wait(for: [asyncExpectation], timeout: 5)
     }
 
+    // MARK: - Failed response logging
+
+    private static let sensitiveMarker = "sensitive-marker-42"
+
+    private func uploadAndCaptureLogs(statusCode: Int, headers: [String: String]?, body: String) -> [String] {
+        let logger = CapturingLogger()
+        let config = Configuration(apiKey: "testApiKey",
+                                   loggerProvider: logger,
+                                   enableDiagnostics: false,
+                                   httpClient: ClosureHttpClient { request in
+            if request.httpMethod != "POST" { return try await RemoteConfigMockServer().send(request) }
+            return (Data(body.utf8),
+                    HTTPURLResponse(url: request.url!, statusCode: statusCode, httpVersion: nil, headerFields: headers)!)
+        })
+        let httpClient = AnalyticsHttpClient(configuration: config, diagnostics: diagonostics, serverZone: config.serverZone)
+        let uploaded = expectation(description: "upload completed")
+        let event = BaseEvent(userId: "unit-test user", deviceId: "unit-test device", eventType: "unit-test event")
+        _ = httpClient.upload(events: "[\(event.toString())]") { _ in uploaded.fulfill() }
+        wait(for: [uploaded], timeout: 5)
+        return logger.messages
+    }
+
+    func testFailedResponseLogMasksApiKeyAndDropsUnlistedFields() {
+        let body = """
+            {"code":400,"error":"Invalid API key: testApiKey","echo":"\(Self.sensitiveMarker)"}
+            """
+        let messages = uploadAndCaptureLogs(statusCode: 400, headers: ["Content-Type": "application/json"], body: body)
+
+        XCTAssertTrue(messages.contains { $0.contains("code 400") && $0.contains("error: Invalid API key: ***") },
+                      "expected masked error, got: \(messages)")
+        XCTAssertFalse(messages.contains { $0.contains("testApiKey") }, "API key leaked into logs: \(messages)")
+        XCTAssertFalse(messages.contains { $0.contains(Self.sensitiveMarker) }, "body leaked into logs: \(messages)")
+    }
+
+    func testFailedResponseLogOmitsNonJsonBody() {
+        let body = "<html>proxy echo: \(Self.sensitiveMarker)</html>"
+        let messages = uploadAndCaptureLogs(statusCode: 502, headers: ["Content-Type": "text/html"], body: body)
+
+        XCTAssertTrue(messages.contains { $0.contains("code 502 (text/html, \(body.utf8.count) bytes)") },
+                      "expected status, content type and size, got: \(messages)")
+        XCTAssertFalse(messages.contains { $0.contains(Self.sensitiveMarker) }, "body leaked into logs: \(messages)")
+    }
+
+    func testDescribeFailedResponseSummarizesInvalidFieldsWithoutValues() {
+        let body = """
+            {"code":400,"error":"Request missing required field","missing_field":"api_key",
+             "events_with_invalid_fields":{"time":[0,2],"device_id":[1]},
+             "events_with_missing_fields":{"event_type":[3]}}
+            """
+        let response = HTTPURLResponse(url: URL(string: "https://api2.amplitude.com/2/httpapi")!,
+                                       statusCode: 400,
+                                       httpVersion: nil,
+                                       headerFields: ["Content-Type": "application/json"])!
+
+        let description = AnalyticsHttpClient.describeFailedResponse(response, data: Data(body.utf8), apiKey: "testApiKey")
+
+        XCTAssertEqual(description,
+                       "Response failed with code 400 (application/json, \(body.utf8.count) bytes): "
+                       + "error: Request missing required field; missing_field: api_key; "
+                       + "events_with_invalid_fields: device_id (1 events), time (2 events); "
+                       + "events_with_missing_fields: event_type (1 events)")
+    }
+
     func testUploadWithCannotConnectToHostError() {
         let config = Configuration(apiKey: "fake", serverUrl: "http://localhost:3000", offline: false,
                                    httpClient: ClosureHttpClient { request in
             if request.httpMethod != "POST" { return try await RemoteConfigMockServer().send(request) }
             throw URLError(.cannotConnectToHost)
         })
-        let httpClient = AnalyticsHttpClient(configuration: config, diagnostics: diagonostics)
+        let httpClient = AnalyticsHttpClient(configuration: config, diagnostics: diagonostics, serverZone: config.serverZone)
         let uploadExpectation = expectation(description: "Did Call Upload")
         let event = BaseEvent(userId: "unit-test user", eventType: "unit-test event")
 
@@ -239,7 +318,7 @@ final class HttpClientTests: XCTestCase {
     }
 
     func testGetRequestSetsGzipHeaderWhenEnabled() throws {
-        let httpClient = AnalyticsHttpClient(configuration: configuration, diagnostics: diagonostics)
+        let httpClient = AnalyticsHttpClient(configuration: configuration, diagnostics: diagonostics, serverZone: configuration.serverZone)
         let request = try httpClient.getRequest(isGzipEncoded: true)
 
         let contentEncoding = request.value(forHTTPHeaderField: "Content-Encoding")
@@ -255,7 +334,7 @@ final class HttpClientTests: XCTestCase {
                                                useBatch: useBatch,
                                                serverZone: serverZone,
                                                enableRequestBodyCompression: enableRequestBodyCompression, httpClient: RemoteConfigMockServer())
-                    let httpClient = AnalyticsHttpClient(configuration: config, diagnostics: diagonostics)
+                    let httpClient = AnalyticsHttpClient(configuration: config, diagnostics: diagonostics, serverZone: config.serverZone)
                     XCTAssertTrue(httpClient.shouldCompressUploadBody)
 
                     let (_, isGzipEncoded) = httpClient.getRequestData(events: "events")
@@ -269,7 +348,7 @@ final class HttpClientTests: XCTestCase {
                                           serverUrl: "https://www.google.com",
                                           enableRequestBodyCompression: true, httpClient: RemoteConfigMockServer())
         let enabledHttpClient = AnalyticsHttpClient(configuration: enabledConfig,
-                                           diagnostics: diagonostics)
+                                           diagnostics: diagonostics, serverZone: enabledConfig.serverZone)
         XCTAssertTrue(enabledHttpClient.shouldCompressUploadBody)
         let (_, enabledRequestIsGzipEncoded) = enabledHttpClient.getRequestData(events: "events")
         XCTAssertTrue(enabledRequestIsGzipEncoded)
@@ -278,7 +357,7 @@ final class HttpClientTests: XCTestCase {
                                           serverUrl: "https://www.google.com",
                                           enableRequestBodyCompression: false, httpClient: RemoteConfigMockServer())
         let disabledHttpClient = AnalyticsHttpClient(configuration: disabledConfig,
-                                           diagnostics: diagonostics)
+                                           diagnostics: diagonostics, serverZone: disabledConfig.serverZone)
         XCTAssertFalse(disabledHttpClient.shouldCompressUploadBody)
         let (_, disabledRequestIsGzipEncoded) = disabledHttpClient.getRequestData(events: "events")
         XCTAssertFalse(disabledRequestIsGzipEncoded)

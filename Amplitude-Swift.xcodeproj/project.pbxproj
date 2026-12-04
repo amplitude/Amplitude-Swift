@@ -104,6 +104,7 @@
 		EAED9A082EE7B47E00A5FC08 /* RevenueEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_20 /* RevenueEvent.swift */; };
 		EAED9A092EE7B47E00A5FC08 /* Mediator.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_21 /* Mediator.swift */; };
 		EAED9A0A2EE7B47E00A5FC08 /* AmplitudeDestinationPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_23 /* AmplitudeDestinationPlugin.swift */; };
+		3F72FF3AFD094767B949E33D /* ApplicationLifecyclePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EDE0A0708A04FC4A8706A38 /* ApplicationLifecyclePlugin.swift */; };
 		EAED9A0B2EE7B47E00A5FC08 /* ContextPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_24 /* ContextPlugin.swift */; };
 		EAED9A0C2EE7B47E00A5FC08 /* DestinationPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_25 /* DestinationPlugin.swift */; };
 		EAED9A0D2EE7B47E00A5FC08 /* IdentityEventSender.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_26 /* IdentityEventSender.swift */; };
@@ -130,6 +131,7 @@
 		EAED9A222EE7B47E00A5FC08 /* InteractionsOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA28FDA32DED997900848BBB /* InteractionsOptions.swift */; };
 		EAED9A232EE7B47E00A5FC08 /* CodableExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_45 /* CodableExtension.swift */; };
 		EAED9A242EE7B47E00A5FC08 /* EventPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_46 /* EventPipeline.swift */; };
+		6A1CBCAE7EAA464B9958E291 /* ApplicationLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 249CDA38FB3A49F6B37BE2B2 /* ApplicationLifecycle.swift */; };
 		EAED9A252EE7B47E00A5FC08 /* UIKitElementInteractions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C04FC402C58974A00EA8667 /* UIKitElementInteractions.swift */; };
 		EAED9A262EE7B47E00A5FC08 /* HttpClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_47 /* HttpClient.swift */; };
 		EAED9A272EE7B47E00A5FC08 /* OutputFileStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_48 /* OutputFileStream.swift */; };
@@ -180,6 +182,7 @@
 		EAF7B5582E0F1C1D00E6E61A /* ObjCInteractionsOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAF7B5572E0F1C1000E6E61A /* ObjCInteractionsOptions.swift */; };
 		OBJ_100 /* Mediator.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_21 /* Mediator.swift */; };
 		OBJ_101 /* AmplitudeDestinationPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_23 /* AmplitudeDestinationPlugin.swift */; };
+		99B0E08AFCD2400E897C6AA7 /* ApplicationLifecyclePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EDE0A0708A04FC4A8706A38 /* ApplicationLifecyclePlugin.swift */; };
 		OBJ_102 /* ContextPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_24 /* ContextPlugin.swift */; };
 		OBJ_103 /* DestinationPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_25 /* DestinationPlugin.swift */; };
 		OBJ_104 /* IdentityEventSender.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_26 /* IdentityEventSender.swift */; };
@@ -196,6 +199,7 @@
 		OBJ_116 /* Atomic.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_44 /* Atomic.swift */; };
 		OBJ_117 /* CodableExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_45 /* CodableExtension.swift */; };
 		OBJ_118 /* EventPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_46 /* EventPipeline.swift */; };
+		D20A1DE7F8534212A2CFA4B0 /* ApplicationLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 249CDA38FB3A49F6B37BE2B2 /* ApplicationLifecycle.swift */; };
 		OBJ_119 /* HttpClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_47 /* HttpClient.swift */; };
 		OBJ_120 /* OutputFileStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_48 /* OutputFileStream.swift */; };
 		OBJ_121 /* PersistentStorageResponseHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = OBJ_49 /* PersistentStorageResponseHandler.swift */; };
@@ -250,7 +254,6 @@
 		4E05BB932BE41AEB009DE475 /* Amplitude+Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Amplitude+Extensions.swift"; sourceTree = "<group>"; };
 		4E27E4152DC1443800799F24 /* AutocaptureRemoteConfigTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutocaptureRemoteConfigTests.swift; sourceTree = "<group>"; };
 		4E2B646A2BA127460010E6F8 /* UIKitScreenViewsPluginTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UIKitScreenViewsPluginTests.swift; sourceTree = "<group>"; };
-		4E44BA012DB06D200048796B /* Package@swift-5.9.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Package@swift-5.9.swift"; sourceTree = "<group>"; };
 		4E5F89442F2AB9A60015FBC6 /* Data+Gzip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Data+Gzip.swift"; sourceTree = "<group>"; };
 		4E654D672D97454900BCAA85 /* Identity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Identity.swift; sourceTree = "<group>"; };
 		4E654DE02D9B60E300BCAA85 /* IdentityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdentityTests.swift; sourceTree = "<group>"; };
@@ -337,6 +340,7 @@
 		OBJ_20 /* RevenueEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RevenueEvent.swift; sourceTree = "<group>"; };
 		OBJ_21 /* Mediator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Mediator.swift; sourceTree = "<group>"; };
 		OBJ_23 /* AmplitudeDestinationPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AmplitudeDestinationPlugin.swift; sourceTree = "<group>"; };
+		1EDE0A0708A04FC4A8706A38 /* ApplicationLifecyclePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplicationLifecyclePlugin.swift; sourceTree = "<group>"; };
 		OBJ_24 /* ContextPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextPlugin.swift; sourceTree = "<group>"; };
 		OBJ_25 /* DestinationPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DestinationPlugin.swift; sourceTree = "<group>"; };
 		OBJ_26 /* IdentityEventSender.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IdentityEventSender.swift; sourceTree = "<group>"; };
@@ -353,6 +357,7 @@
 		OBJ_44 /* Atomic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Atomic.swift; sourceTree = "<group>"; };
 		OBJ_45 /* CodableExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodableExtension.swift; sourceTree = "<group>"; };
 		OBJ_46 /* EventPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventPipeline.swift; sourceTree = "<group>"; };
+		249CDA38FB3A49F6B37BE2B2 /* ApplicationLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplicationLifecycle.swift; sourceTree = "<group>"; };
 		OBJ_47 /* HttpClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HttpClient.swift; sourceTree = "<group>"; };
 		OBJ_48 /* OutputFileStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutputFileStream.swift; sourceTree = "<group>"; };
 		OBJ_49 /* PersistentStorageResponseHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistentStorageResponseHandler.swift; sourceTree = "<group>"; };
@@ -382,7 +387,6 @@
 		OBJ_8 /* Amplitude.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Amplitude.swift; sourceTree = "<group>"; };
 		OBJ_80 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		OBJ_81 /* CONTRIBUTING.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CONTRIBUTING.md; sourceTree = "<group>"; };
-		OBJ_82 /* AmplitudeSwift.podspec */ = {isa = PBXFileReference; lastKnownFileType = text; path = AmplitudeSwift.podspec; sourceTree = "<group>"; };
 		OBJ_9 /* Configuration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration.swift; sourceTree = "<group>"; };
 		"amplitude-swift::Amplitude-Swift::Product" /* AmplitudeSwift.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = AmplitudeSwift.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		"amplitude-swift::Amplitude-SwiftTests::Product" /* Amplitude-SwiftTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = "Amplitude-SwiftTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -510,6 +514,7 @@
 			children = (
 				EA8DA4BE2D91C101003B00F0 /* NetworkTrackingPlugin.swift */,
 				OBJ_23 /* AmplitudeDestinationPlugin.swift */,
+				1EDE0A0708A04FC4A8706A38 /* ApplicationLifecyclePlugin.swift */,
 				OBJ_24 /* ContextPlugin.swift */,
 				OBJ_25 /* DestinationPlugin.swift */,
 				OBJ_26 /* IdentityEventSender.swift */,
@@ -583,6 +588,7 @@
 				OBJ_44 /* Atomic.swift */,
 				OBJ_45 /* CodableExtension.swift */,
 				OBJ_46 /* EventPipeline.swift */,
+				249CDA38FB3A49F6B37BE2B2 /* ApplicationLifecycle.swift */,
 				OBJ_47 /* HttpClient.swift */,
 				OBJ_48 /* OutputFileStream.swift */,
 				OBJ_49 /* PersistentStorageResponseHandler.swift */,
@@ -601,7 +607,6 @@
 			isa = PBXGroup;
 			children = (
 				OBJ_6 /* Package.swift */,
-				4E44BA012DB06D200048796B /* Package@swift-5.9.swift */,
 				OBJ_7 /* Sources */,
 				OBJ_53 /* Tests */,
 				OBJ_75 /* Products */,
@@ -609,7 +614,6 @@
 				OBJ_79 /* LICENSE */,
 				OBJ_80 /* README.md */,
 				OBJ_81 /* CONTRIBUTING.md */,
-				OBJ_82 /* AmplitudeSwift.podspec */,
 				4EB530702CD2E05000E961F4 /* Frameworks */,
 			);
 			sourceTree = "<group>";
@@ -933,6 +937,7 @@
 				EAED9A082EE7B47E00A5FC08 /* RevenueEvent.swift in Sources */,
 				EAED9A092EE7B47E00A5FC08 /* Mediator.swift in Sources */,
 				EAED9A0A2EE7B47E00A5FC08 /* AmplitudeDestinationPlugin.swift in Sources */,
+				3F72FF3AFD094767B949E33D /* ApplicationLifecyclePlugin.swift in Sources */,
 				EAED9A0B2EE7B47E00A5FC08 /* ContextPlugin.swift in Sources */,
 				EAED9A0C2EE7B47E00A5FC08 /* DestinationPlugin.swift in Sources */,
 				EAED9A0D2EE7B47E00A5FC08 /* IdentityEventSender.swift in Sources */,
@@ -960,6 +965,7 @@
 				EAED9A222EE7B47E00A5FC08 /* InteractionsOptions.swift in Sources */,
 				EAED9A232EE7B47E00A5FC08 /* CodableExtension.swift in Sources */,
 				EAED9A242EE7B47E00A5FC08 /* EventPipeline.swift in Sources */,
+				6A1CBCAE7EAA464B9958E291 /* ApplicationLifecycle.swift in Sources */,
 				EAED9A252EE7B47E00A5FC08 /* UIKitElementInteractions.swift in Sources */,
 				EAED9A262EE7B47E00A5FC08 /* HttpClient.swift in Sources */,
 				EAED9A272EE7B47E00A5FC08 /* OutputFileStream.swift in Sources */,
@@ -1076,6 +1082,7 @@
 				OBJ_99 /* RevenueEvent.swift in Sources */,
 				OBJ_100 /* Mediator.swift in Sources */,
 				OBJ_101 /* AmplitudeDestinationPlugin.swift in Sources */,
+				99B0E08AFCD2400E897C6AA7 /* ApplicationLifecyclePlugin.swift in Sources */,
 				OBJ_102 /* ContextPlugin.swift in Sources */,
 				OBJ_103 /* DestinationPlugin.swift in Sources */,
 				OBJ_104 /* IdentityEventSender.swift in Sources */,
@@ -1103,6 +1110,7 @@
 				EA28FDA42DED997900848BBB /* InteractionsOptions.swift in Sources */,
 				OBJ_117 /* CodableExtension.swift in Sources */,
 				OBJ_118 /* EventPipeline.swift in Sources */,
+				D20A1DE7F8534212A2CFA4B0 /* ApplicationLifecycle.swift in Sources */,
 				6C04FC412C58974A00EA8667 /* UIKitElementInteractions.swift in Sources */,
 				OBJ_119 /* HttpClient.swift in Sources */,
 				OBJ_120 /* OutputFileStream.swift in Sources */,
@@ -1276,6 +1284,7 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited)";
 				SWIFT_VERSION = 5.0;
 				TARGET_NAME = "Amplitude-SwiftTests";
+				XROS_DEPLOYMENT_TARGET = 1.3;
 				TVOS_DEPLOYMENT_TARGET = 14.0;
 				"TVOS_DEPLOYMENT_TARGET[sdk=appletvos27*]" = 15.0;
 				"TVOS_DEPLOYMENT_TARGET[sdk=appletvsimulator27*]" = 15.0;
@@ -1314,6 +1323,7 @@
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited)";
 				SWIFT_VERSION = 5.0;
 				TARGET_NAME = "Amplitude-SwiftTests";
+				XROS_DEPLOYMENT_TARGET = 1.3;
 				TVOS_DEPLOYMENT_TARGET = 14.0;
 				"TVOS_DEPLOYMENT_TARGET[sdk=appletvos27*]" = 15.0;
 				"TVOS_DEPLOYMENT_TARGET[sdk=appletvsimulator27*]" = 15.0;

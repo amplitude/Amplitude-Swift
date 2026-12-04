@@ -5,6 +5,8 @@
 //  Created by Hao Yu on 11/11/22.
 //
 
+import Foundation
+
 internal typealias BackgroundTaskCompletionCallback = () -> Void
 
 internal class VendorSystem {
@@ -44,15 +46,19 @@ internal class VendorSystem {
         #endif
     }()
 
-    var requiredPlugin: Plugin? {
-        return nil
+    var isRunningInAppExtension: Bool {
+        return Bundle.main.bundlePath.hasSuffix(".appex")
+    }
+
+    func makeApplicationLifecycle() -> ApplicationLifecycle {
+        return ApplicationLifecycle()
     }
 
     var networkConnectivityCheckingEnabled: Bool {
         return true
     }
 
-    func beginBackgroundTask() -> BackgroundTaskCompletionCallback? {
+    func beginBackgroundTask(label: String? = nil, expirationHandler: @escaping () -> Void) -> BackgroundTaskCompletionCallback? {
         return nil
     }
 }

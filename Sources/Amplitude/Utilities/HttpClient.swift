@@ -14,6 +14,7 @@ import Foundation
 #endif
 
 class AnalyticsHttpClient {
+    private let serverZone: ServerZone
     let configuration: Configuration
     let httpClient: any HttpClient
     let logger: (any Logger)?
@@ -26,7 +27,9 @@ class AnalyticsHttpClient {
         return formatter
     }()
 
-    init(configuration: Configuration, diagnostics: Diagnostics, callbackQueue: DispatchQueue? = nil) {
+    init(configuration: Configuration, diagnostics: Diagnostics, callbackQueue: DispatchQueue? = nil,
+         serverZone: ServerZone) {
+        self.serverZone = serverZone
         self.configuration = configuration
         self.diagnostics = diagnostics
         self.logger = configuration.loggerProvider
@@ -43,7 +46,6 @@ class AnalyticsHttpClient {
     }
 
     func upload(events: String, completion: @escaping (_ result: Result<Int, Error>) -> Void) -> (@Sendable () -> Void)? {
-        let backgroundTaskCompletion = VendorSystem.current.beginBackgroundTask()
         do {
             let (requestData, isGzipEncoded) = getRequestData(events: events)
             var request = try getRequest(isGzipEncoded: isGzipEncoded)
@@ -55,10 +57,10 @@ class AnalyticsHttpClient {
                         if nsError.domain == NSURLErrorDomain {
                             switch nsError.code {
                             case NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorCannotFindHost, NSURLErrorAppTransportSecurityRequiresSecureConnection, NSURLErrorNotConnectedToInternet, NSURLErrorBadURL:
-                                logger?.error(message: "Connection failed with error code \((error as NSError).code), marking offline")
+                                logger?.error(message: "Connection failed with error \(error.logSummary), marking offline")
                                 configuration.offline = true
                             default:
-                                logger?.error(message: "Request failed with error code \((error as NSError).code)")
+                                logger?.error(message: "Request failed with error \(error.logSummary)")
                             }
                         }
                         completion(.failure(error))
@@ -68,20 +70,22 @@ class AnalyticsHttpClient {
                             completion(.success(httpResponse.statusCode))
                             logger?.debug(message: "Successfully completed request")
                         default:
-                            logger?.error(message: "Response failed with code \(httpResponse.statusCode)")
+                            logger?.error(message: Self.describeFailedResponse(httpResponse,
+                                                                               data: data,
+                                                                               apiKey: configuration.apiKey))
                             completion(.failure(Exception.httpError(code: httpResponse.statusCode, data: data)))
                         }
                     } else {
                         completion(.failure(URLError(.badServerResponse)))
                     }
-                    backgroundTaskCompletion?()
                 }
             }
             return httpClient.send(request, completion: requestCompletion)
         } catch {
             logger?.debug(message: "Failed to construct request")
-            completion(.failure(Exception.httpError(code: 500, data: nil)))
-            backgroundTaskCompletion?()
+            callbackQueue.async {
+                completion(.failure(Exception.httpError(code: 500, data: nil)))
+            }
         }
         return nil
     }
@@ -90,7 +94,7 @@ class AnalyticsHttpClient {
         if let url = configuration.serverUrl, !url.isEmpty {
             return url
         }
-        if configuration.serverZone == ServerZone.EU {
+        if serverZone == .EU {
             return configuration.useBatch ? Constants.EU_BATCH_API_HOST : Constants.EU_DEFAULT_API_HOST
         }
         return configuration.useBatch ? Constants.BATCH_API_HOST : Constants.DEFAULT_API_HOST
@@ -148,7 +152,7 @@ class AnalyticsHttpClient {
             do {
                 return (try data.gzipped(), !data.isEmpty)
             } catch {
-                logger?.error(message: "Error compressing request body: error code \((error as NSError).code)")
+                logger?.error(message: "Error compressing request body: error \(error.logSummary)")
                 return (data, false)
             }
         } else {
@@ -171,6 +175,41 @@ class AnalyticsHttpClient {
 }
 
 extension AnalyticsHttpClient {
+    /// Fields of Amplitude's error response that map field names to the indices of affected events.
+    private static let eventFieldErrorKeys = ["events_with_invalid_fields", "events_with_missing_fields"]
+
+    /// Describes a failed upload response for logging, without its raw body.
+    ///
+    /// The body is never logged: Amplitude's own `400` for a bad key is `Invalid API key: <key>`, and a
+    /// proxy may echo request content. For Amplitude's JSON error responses only allow-listed fields
+    /// are kept: `error` with the API key masked, `missing_field`, and the field names and event counts
+    /// of `events_with_invalid_fields` / `events_with_missing_fields`.
+    static func describeFailedResponse(_ response: HTTPURLResponse, data: Data?, apiKey: String) -> String {
+        let contentType = response.value(forHTTPHeaderField: "Content-Type") ?? "unknown content type"
+        let summary = "Response failed with code \(response.statusCode) (\(contentType), \(data?.count ?? 0) bytes)"
+        guard let data,
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return summary
+        }
+
+        var details: [String] = []
+        if let error = json["error"] as? String {
+            let masked = apiKey.isEmpty ? error : error.replacingOccurrences(of: apiKey, with: "***")
+            details.append("error: \(masked)")
+        }
+        if let missingField = json["missing_field"] as? String {
+            details.append("missing_field: \(missingField)")
+        }
+        for key in eventFieldErrorKeys {
+            guard let fields = json[key] as? [String: Any], !fields.isEmpty else { continue }
+            let fieldSummaries = fields.keys.sorted().map { field in
+                "\(field) (\((fields[field] as? [Any])?.count ?? 0) events)"
+            }
+            details.append("\(key): \(fieldSummaries.joined(separator: ", "))")
+        }
+        return details.isEmpty ? summary : "\(summary): \(details.joined(separator: "; "))"
+    }
+
     enum HttpStatus: Int {
         case SUCCESS = 200
         case BAD_REQUEST = 400

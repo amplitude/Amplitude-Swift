@@ -16,6 +16,7 @@ class StoragePrefixMigration {
             return
         }
 
+        source.migrateIfNeeded()
         if !skipEventFiles {
             moveSourceEventFilesToDestination()
         }
@@ -53,7 +54,7 @@ class StoragePrefixMigration {
             do {
                 try fileManager.moveItem(atPath: sourceEventFile.path, toPath: destinationEventFile)
             } catch {
-                logger?.warn(message: "Can't move legacy event file: error code \((error as NSError).code)")
+                logger?.warn(message: "Can't move legacy event file: error \(error.logSummary)")
             }
         }
     }
@@ -68,14 +69,14 @@ class StoragePrefixMigration {
             do {
                 try destination.write(key: key, value: sourceValue)
             } catch {
-                logger?.warn(message: "can't write destination \(key): error code \((error as NSError).code)")
+                logger?.warn(message: "can't write destination \(key): error \(error.logSummary)")
             }
         }
 
         do {
             try source.write(key: key, value: nil)
         } catch {
-            logger?.warn(message: "can't write source \(key): error code \((error as NSError).code)")
+            logger?.warn(message: "can't write source \(key): error \(error.logSummary)")
         }
     }
 
@@ -89,14 +90,14 @@ class StoragePrefixMigration {
             do {
                 try destination.write(key: key, value: sourceValue)
             } catch {
-                logger?.warn(message: "can't write destination \(key): error code \((error as NSError).code)")
+                logger?.warn(message: "can't write destination \(key): error \(error.logSummary)")
             }
         }
 
         do {
             try source.write(key: key, value: nil)
         } catch {
-            logger?.warn(message: "can't clear source \(key): error code \((error as NSError).code)")
+            logger?.warn(message: "can't clear source \(key): error \(error.logSummary)")
         }
     }
 
