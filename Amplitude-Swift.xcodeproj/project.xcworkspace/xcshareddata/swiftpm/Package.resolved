@@ -6,8 +6,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/amplitude/AmplitudeCore-Swift",
       "state" : {
-        "revision" : "0d978cebcc9fa59831b0484c46f491d405f393b2",
-        "version" : "1.6.1"
+        "revision" : "55501ef3fc5bb7f278bafbec3371051f80fcf812"
       }
     },
     {
