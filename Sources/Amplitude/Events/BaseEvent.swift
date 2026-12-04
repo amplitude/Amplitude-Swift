@@ -255,6 +255,8 @@ extension BaseEvent {
     func encodedJSONString() throws -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
+        // JSONEncoder produces UTF-8.
+        // swiftlint:disable:next optional_data_string_conversion
         return String(decoding: try encoder.encode(self), as: UTF8.self)
     }
 
