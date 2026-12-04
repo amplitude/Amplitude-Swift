@@ -135,10 +135,13 @@ final class ConfigurationTests: XCTestCase {
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let metadata = try XCTUnwrap(body["request_metadata"] as? [String: Any])
         let sdk = try XCTUnwrap(metadata["sdk"] as? [String: Any])
-        let errors = try XCTUnwrap(sdk["error_logs"] as? [String]).filter { $0.contains("Error migrating file:") }
+        let errors = try XCTUnwrap(sdk["error_logs"] as? [String]).filter { $0.contains("Error migrating event file") }
         XCTAssertEqual(errors.count, 2)
-        XCTAssertTrue(errors.contains { $0.contains("/before-start ") })
-        XCTAssertTrue(errors.contains { $0.contains("/at-start ") })
+        XCTAssertTrue(errors.contains { $0.contains("(events store)") })
+        XCTAssertTrue(errors.contains { $0.contains("(identify store)") })
+        // Diagnostics carry the error domain and code, never the file path (it contains the storage prefix).
+        XCTAssertFalse(errors.contains { $0.contains("before-start") || $0.contains("at-start") || $0.contains(instance)
+                                     || $0.contains(self.apiKey) })
     }
 
     func testConcurrentFirstAccessReusesOneDefaultStore() {
