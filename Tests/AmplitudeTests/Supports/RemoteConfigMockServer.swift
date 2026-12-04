@@ -85,9 +85,11 @@ extension RemoteConfigClient {
         RemoteConfigMockServer.enqueue(remoteConfig, apiKey: apiKey)
     }
 
-    static func resetStorage(instanceName: String) {
-        let suiteName = "com.amplitude.remoteconfig.cache.\(instanceName)"
-        UserDefaults.standard.removePersistentDomain(forName: suiteName)
+    static func resetStorage(instanceName: String, apiKey: String, serverZone: ServerZone) {
+        let legacySuiteName = "com.amplitude.remoteconfig.cache.\(instanceName)"
+        let scopedSuiteName = "\(legacySuiteName).\(serverZone.rawValue).\(apiKey)"
+        UserDefaults.standard.removePersistentDomain(forName: legacySuiteName)
+        UserDefaults.standard.removePersistentDomain(forName: scopedSuiteName)
     }
 }
 

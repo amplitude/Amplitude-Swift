@@ -32,8 +32,9 @@ class AutocaptureRemoteConfigTests: XCTestCase {
     }
 
     private func resetStorage(_ function: String = #function) {
-        let instanceName = uniqueInstanceName(function)
-        RemoteConfigClient.resetStorage(instanceName: instanceName)
+        RemoteConfigClient.resetStorage(instanceName: uniqueInstanceName(function),
+                                        apiKey: uniqueApiKey(function),
+                                        serverZone: Configuration.Defaults.serverZone)
     }
 
     func testSessionsTurnsOnFromRemoteConfig() {
