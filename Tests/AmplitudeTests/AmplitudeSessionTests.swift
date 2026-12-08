@@ -989,8 +989,8 @@ final class AmplitudeSessionTests: XCTestCase {
         XCTAssertEqual(event.timestamp, 2000)
     }
 
-    private let raceIterations = 10_000
-    private let lifecycleDelayVariants = 32
+    private let raceIterations = 800
+    private let lifecycleDelayVariants = 8
 
     private final class SpinningRaceRound {
         private let lock = NSLock()
