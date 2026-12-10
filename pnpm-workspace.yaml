@@ -3,4 +3,4 @@ trustPolicy: no-downgrade
 
 overrides:
   # The release config only publishes GitHub assets.
-  "semantic-release@25.0.2>@semantic-release/npm": "-"
+  "semantic-release>@semantic-release/npm": "-"

@@ -5,7 +5,7 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  semantic-release@25.0.2>@semantic-release/npm: '-'
+  semantic-release>@semantic-release/npm: '-'
 
 importers:
 
