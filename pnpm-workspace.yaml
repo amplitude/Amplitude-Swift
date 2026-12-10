@@ -1,0 +1,6 @@
+minimumReleaseAge: 10080
+trustPolicy: no-downgrade
+
+overrides:
+  # The release config only publishes GitHub assets.
+  "semantic-release>@semantic-release/npm": "-"
