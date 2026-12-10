@@ -10,7 +10,6 @@ public class Amplitude {
 
     public private(set) var configuration: Configuration
     let appLifecycle = VendorSystem.current.makeApplicationLifecycle()
-    private var inForeground = false
 
     public var sessionId: Int64 {
         sessions.sessionId
@@ -507,8 +506,8 @@ public class Amplitude {
             applyIdentityUpdate(updatedIdentity, sendIdentifyIfNeeded: false)
         }
 
-        trackingQueue.async { [self, identity, inForeground] in
-            let events = self.sessions.processEvent(event: event, inForeground: inForeground)
+        trackingQueue.async { [self, identity] in
+            let events = self.sessions.processEvent(event: event)
             events.forEach { e in
                 e.userId = e.userId ?? identity.userId
                 e.deviceId = e.deviceId ?? identity.deviceId
@@ -518,14 +517,8 @@ public class Amplitude {
     }
 
     func onEnterForeground(timestamp: Int64) {
-        inForeground = true
-        let dummySessionStartEvent = BaseEvent(
-            timestamp: timestamp,
-            eventType: Constants.AMP_SESSION_START_EVENT
-        )
         trackingQueue.async { [self, identity] in
-            // set inForeground to false to represent state before event was fired
-            let events = self.sessions.processEvent(event: dummySessionStartEvent, inForeground: false)
+            let events = self.sessions.enterForeground(timestamp: timestamp)
             if !configuration.optOut {
                 events.forEach { e in
                     e.userId = e.userId ?? identity.userId
@@ -537,9 +530,8 @@ public class Amplitude {
     }
 
     func onExitForeground(timestamp: Int64) {
-        inForeground = false
         trackingQueue.async { [self] in
-            self.sessions.lastEventTime = timestamp
+            self.sessions.exitForeground(timestamp: timestamp)
         }
     }
 

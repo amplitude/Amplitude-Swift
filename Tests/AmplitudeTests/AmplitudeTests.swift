@@ -656,7 +656,7 @@ final class AmplitudeTests: XCTestCase {
             httpClient: RemoteConfigMockServer()
         )
         let amplitude = Amplitude(configuration: configuration)
-        amplitude.sessions = SessionsWithDelayedEventStartProcessing(amplitude: amplitude)
+        amplitude.sessions = SessionsWithDelayedEnterForeground(amplitude: amplitude)
         let timestamp = Int64(NSDate().timeIntervalSince1970 * 1000)
 
         let oneHourEarlierTimestamp = timestamp - (1 * 60 * 60 * 1000)

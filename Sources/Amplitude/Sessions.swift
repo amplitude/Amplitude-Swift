@@ -66,6 +66,8 @@ public class Sessions {
         }
     }
 
+    private var inForeground = false
+
     init(amplitude: Amplitude) {
         self.autocaptureManager = amplitude.autocaptureManager
         configuration = amplitude.configuration
@@ -77,14 +79,14 @@ public class Sessions {
         self._lastEventTime = amplitude.storage.read(key: .LAST_EVENT_TIME) ?? -1
     }
 
-    func processEvent(event: BaseEvent, inForeground: Bool) -> [BaseEvent] {
+    func processEvent(event: BaseEvent) -> [BaseEvent] {
         event.timestamp = event.timestamp ?? Int64(NSDate().timeIntervalSince1970 * 1000)
         let eventTimeStamp = event.timestamp!
         var skipEvent: Bool = false
         var sessionEvents: [BaseEvent]?
 
         if event.eventType == Constants.AMP_SESSION_START_EVENT {
-            if event.sessionId == nil { // dummy start_session event
+            if event.sessionId == nil {
                 skipEvent = true
                 sessionEvents = self.startNewSessionIfNeeded(timestamp: eventTimeStamp, inForeground: inForeground)
             } else {
@@ -110,6 +112,17 @@ public class Sessions {
         }
 
         return assignEventId(events: result)
+    }
+
+    func enterForeground(timestamp: Int64) -> [BaseEvent] {
+        let sessionEvents = startNewSessionIfNeeded(timestamp: timestamp, inForeground: false) ?? []
+        inForeground = true
+        return assignEventId(events: sessionEvents)
+    }
+
+    func exitForeground(timestamp: Int64) {
+        inForeground = false
+        lastEventTime = timestamp
     }
 
     func assignEventId(events: [BaseEvent]) -> [BaseEvent] {

@@ -988,4 +988,186 @@ final class AmplitudeSessionTests: XCTestCase {
         XCTAssertEqual(event.sessionId, 2000)
         XCTAssertEqual(event.timestamp, 2000)
     }
+
+    private let raceIterations = 800
+    private let lifecycleDelayVariants = 8
+
+    private final class SpinningRaceRound {
+        private let lock = NSLock()
+        private var current = -1
+
+        private func withSpinLock<T>(_ body: () -> T) -> T {
+            var spins = 0
+            while !lock.try() {
+                spins += 1
+                if spins > 256 {
+                    sched_yield()
+                }
+            }
+            defer { lock.unlock() }
+            return body()
+        }
+
+        func publish(_ round: Int) {
+            withSpinLock { current = round }
+        }
+
+        @discardableResult
+        func spin(untilAtLeast round: Int) -> Int {
+            var spins = 0
+            while true {
+                let observed = withSpinLock { current }
+                if observed >= round {
+                    return observed
+                }
+                spins += 1
+                if spins > 256 {
+                    sched_yield()
+                }
+            }
+        }
+    }
+
+    private func drainTrackingQueueSynchronously(_ amplitude: Amplitude) {
+        amplitude.trackingQueue.sync {}
+    }
+
+    private func drainDeferredStartupTrackingWork(_ amplitude: Amplitude) {
+        amplitude.trackingQueue.sync {}
+        amplitude.trackingQueue.sync {}
+    }
+
+    private func makeRaceAmplitude() -> (Amplitude, EventCollectorPlugin) {
+        let amplitude = Amplitude(configuration: Configuration(
+            apiKey: "testForegroundRace",
+            storageProvider: storageMem,
+            identifyStorageProvider: interceptStorageMem,
+            minTimeBetweenSessionsMillis: 100,
+            offline: NetworkConnectivityCheckerPlugin.Disabled,
+            enableAutoCaptureRemoteConfig: false,
+            enableDiagnostics: false,
+            httpClient: RemoteConfigMockServer()
+        ))
+        let eventCollector = EventCollectorPlugin()
+        amplitude.add(plugin: eventCollector)
+        drainDeferredStartupTrackingWork(amplitude)
+        return (amplitude, eventCollector)
+    }
+
+    private func raceTrackAgainstLifecycleTransition(
+        _ amplitude: Amplitude,
+        _ eventCollector: EventCollectorPlugin,
+        beforeEachRace: () -> Void,
+        lifecycleTransition: @escaping () -> Void,
+        expectedSessionId: Int64
+    ) {
+        let raceIterations = raceIterations
+        let lifecycleDelayVariants = lifecycleDelayVariants
+        let startedRace = SpinningRaceRound()
+        let finishedLifecycleTransition = SpinningRaceRound()
+        let pacingLock = NSLock()
+        let workerDone = DispatchSemaphore(value: 0)
+        Thread {
+            for race in 0..<raceIterations {
+                if startedRace.spin(untilAtLeast: race) >= raceIterations {
+                    break
+                }
+                for _ in 0..<(race % lifecycleDelayVariants) {
+                    pacingLock.withLock {}
+                }
+                lifecycleTransition()
+                finishedLifecycleTransition.publish(race)
+            }
+            workerDone.signal()
+        }.start()
+
+        var firstMismatch: String?
+        for race in 0..<raceIterations {
+            beforeEachRace()
+            drainTrackingQueueSynchronously(amplitude)
+            eventCollector.events = []
+
+            startedRace.publish(race)
+            amplitude.track(event: BaseEvent(timestamp: 10_000, eventType: "probe"))
+            finishedLifecycleTransition.spin(untilAtLeast: race)
+            drainTrackingQueueSynchronously(amplitude)
+
+            let probeSessionId = eventCollector.events.first { $0.eventType == "probe" }?.sessionId
+            if amplitude.sessionId != expectedSessionId || probeSessionId != expectedSessionId {
+                firstMismatch = "race \(race): sessionId \(amplitude.sessionId), probe sessionId \(String(describing: probeSessionId))"
+                break
+            }
+        }
+        startedRace.publish(raceIterations)
+        workerDone.wait()
+        XCTAssertNil(firstMismatch, "expected sessionId \(expectedSessionId)")
+    }
+
+    func testTrackRacingEnterForegroundAfterSessionTimeoutShouldStartNewSession() {
+        let (amplitude, eventCollector) = makeRaceAmplitude()
+
+        raceTrackAgainstLifecycleTransition(
+            amplitude,
+            eventCollector,
+            beforeEachRace: {
+                amplitude.setSessionId(timestamp: 1)
+                amplitude.onExitForeground(timestamp: 1)
+            },
+            lifecycleTransition: { amplitude.onEnterForeground(timestamp: 10_000) },
+            expectedSessionId: 10_000
+        )
+    }
+
+    func testTrackRacingExitForegroundShouldNotStartNewSession() {
+        let (amplitude, eventCollector) = makeRaceAmplitude()
+
+        raceTrackAgainstLifecycleTransition(
+            amplitude,
+            eventCollector,
+            beforeEachRace: {
+                amplitude.setSessionId(timestamp: 1_000)
+                amplitude.onEnterForeground(timestamp: 1_000)
+            },
+            lifecycleTransition: { amplitude.onExitForeground(timestamp: 10_000) },
+            expectedSessionId: 1_000
+        )
+
+        amplitude.track(event: BaseEvent(timestamp: 20_000, eventType: "post_exit_probe"))
+        drainTrackingQueueSynchronously(amplitude)
+
+        XCTAssertEqual(amplitude.sessionId, 20_000)
+        XCTAssertEqual(eventCollector.events.first { $0.eventType == "post_exit_probe" }?.sessionId, 20_000)
+    }
+
+    func testManualSessionStartEventWithoutSessionIdKeepsActiveForegroundSession() {
+        let amplitude = Amplitude(configuration: configuration)
+        let eventCollector = EventCollectorPlugin()
+        amplitude.add(plugin: eventCollector)
+
+        amplitude.onEnterForeground(timestamp: 1_000)
+        amplitude.track(event: BaseEvent(userId: "user", timestamp: 5_000, eventType: Constants.AMP_SESSION_START_EVENT))
+        amplitude.track(event: BaseEvent(userId: "user", timestamp: 5_050, eventType: "test event"))
+        amplitude.waitForTrackingQueue()
+
+        XCTAssertEqual(amplitude.sessionId, 1_000)
+        XCTAssertEqual(eventCollector.events.map(\.eventType), [Constants.AMP_SESSION_START_EVENT, "test event"])
+        XCTAssertEqual(eventCollector.events.map(\.sessionId), [1_000, 1_000])
+    }
+
+    func testManualSessionStartEventWithoutSessionIdRotatesExpiredBackgroundSession() {
+        let amplitude = Amplitude(configuration: configuration)
+        let eventCollector = EventCollectorPlugin()
+        amplitude.add(plugin: eventCollector)
+
+        amplitude.track(event: BaseEvent(userId: "user", timestamp: 1_000, eventType: "test event"))
+        amplitude.track(event: BaseEvent(userId: "user", timestamp: 5_000, eventType: Constants.AMP_SESSION_START_EVENT))
+        amplitude.waitForTrackingQueue()
+
+        XCTAssertEqual(amplitude.sessionId, 5_000)
+        XCTAssertEqual(eventCollector.events.map(\.eventType), [Constants.AMP_SESSION_START_EVENT,
+                                                                "test event",
+                                                                Constants.AMP_SESSION_END_EVENT,
+                                                                Constants.AMP_SESSION_START_EVENT])
+        XCTAssertEqual(eventCollector.events.map(\.sessionId), [1_000, 1_000, 1_000, 5_000])
+    }
 }
