@@ -20,3 +20,11 @@ nesting:
     error: 10
 excluded:
   - Examples
+custom_rules:
+  # P-SDK-5964: logs and diagnostics carry no API keys, response bodies, payloads, URLs,
+  # paths or raw error text, at any log level.
+  log_unsafe_interpolation:
+    name: "Unsafe value in log"
+    message: "Log errors with error.sanitizedDescription and payloads as counts or status codes, never raw errors, bodies, URLs, paths or the API key."
+    regex: '(?:\.(?:error|warn|log|debug)\(\s*message:|\baddErrorLog\()\s*"[^"\n]*\\\(\s*(?:(?:error|err|response|responseBody|body|data|payload|json|url|apiKey|path|filePath|fileURL|sql|query)\s*\)|String\((?:describing|data|decoding):|[^)\n]*\.(?:localizedDescription|debugDescription|absoluteString|path|url|apiKey)\b)'
+    severity: error
