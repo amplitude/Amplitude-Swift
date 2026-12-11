@@ -474,6 +474,18 @@ final class CapturingLogger: Logger, @unchecked Sendable {
     func debug(message: String) { capture(message) }
 }
 
+// Identify holds a concrete ConsoleLogger, so its warnings are captured through a subclass.
+final class CapturingConsoleLogger: ConsoleLogger, @unchecked Sendable {
+    private let capturing = CapturingLogger()
+
+    var messages: [String] { capturing.messages }
+
+    override func error(message: String) { capturing.error(message: message) }
+    override func warn(message: String) { capturing.warn(message: message) }
+    override func log(message: String) { capturing.log(message: message) }
+    override func debug(message: String) { capturing.debug(message: message) }
+}
+
 extension BaseEvent {
     func toString(file: StaticString = #filePath, line: UInt = #line) -> String {
         do {

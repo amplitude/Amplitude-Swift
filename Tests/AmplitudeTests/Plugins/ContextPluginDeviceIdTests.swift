@@ -42,7 +42,8 @@ final class ContextPluginDeviceIdTests: XCTestCase {
     private func launch(idfv: String?,
                         persistedDeviceId: String? = nil,
                         configuredDeviceId: String? = nil,
-                        trackingOptions: TrackingOptions = TrackingOptions()) -> Amplitude {
+                        trackingOptions: TrackingOptions = TrackingOptions(),
+                        logger: any Logger = ConsoleLogger()) -> Amplitude {
         ContextPlugin.device = StubVendorSystem(idfv: idfv)
         if let persistedDeviceId {
             try? storage.write(key: .DEVICE_ID, value: persistedDeviceId)
@@ -52,6 +53,7 @@ final class ContextPluginDeviceIdTests: XCTestCase {
             instanceName: instanceName,
             storageProvider: storage,
             identifyStorageProvider: FakeInMemoryStorage(),
+            loggerProvider: logger,
             trackingOptions: trackingOptions,
             migrateLegacyData: false,
             deviceId: configuredDeviceId,
@@ -150,6 +152,15 @@ final class ContextPluginDeviceIdTests: XCTestCase {
         let second = launch(idfv: nil, configuredDeviceId: configured).getDeviceId()
         XCTAssertEqual(first, configured)
         XCTAssertEqual(second, configured)
+    }
+
+    func testConfiguredInvalidDeviceIdWarningOmitsTheId() {
+        let configured = "00000000-0000-0000-0000-000000000000"
+        let logger = CapturingLogger()
+        _ = launch(idfv: nil, configuredDeviceId: configured, logger: logger)
+
+        XCTAssertTrue(logger.messages.contains { $0.contains("known invalid value") }, "\(logger.messages)")
+        XCTAssertFalse(logger.messages.contains { $0.contains(configured) }, "\(logger.messages)")
     }
 
     func testConfiguredValidDeviceIdWinsOverIdfv() {
