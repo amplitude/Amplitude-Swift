@@ -21,13 +21,13 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/amplitude/analytics-connector-ios.git", from: "1.3.2"),
-        .package(url: "https://github.com/amplitude/AmplitudeCore-Swift.git", from: "1.6.1"),
+        .package(url: "https://github.com/amplitude/AmplitudeCore-Swift.git", revision: "55501ef3fc5bb7f278bafbec3371051f80fcf812"),
     ],
     targets: [
         .target(
             name: "AmplitudeSwift",
             dependencies: [
-                .product(name: "AmplitudeCoreFramework", package: "AmplitudeCore-Swift"),
+                .product(name: "AmplitudeCore", package: "AmplitudeCore-Swift"),
                 .product(name: "AnalyticsConnector", package: "analytics-connector-ios"),
             ],
             path: "Sources/Amplitude",

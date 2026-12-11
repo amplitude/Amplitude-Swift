@@ -13,8 +13,8 @@ final class DiagnosticsTests: XCTestCase {
 
     func testAddMalformedEvent() {
         let diagnostics = Diagnostics()
-        diagnostics.addMalformedEvent("event")
-        XCTAssertEqual(diagnostics.extractDiagnosticsToString(), "{\"malformed_events\":[\"event\"]}")
+        diagnostics.addMalformedEvent(DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "private-event")))
+        XCTAssertEqual(diagnostics.extractDiagnosticsToString(), "{\"error_logs\":[\"Malformed event JSON discarded: DecodingError.dataCorrupted\"]}")
     }
 
     func testAddErrorLog() {
@@ -26,7 +26,7 @@ final class DiagnosticsTests: XCTestCase {
     func testHasDiagonostics() {
         let diagnostics = Diagnostics()
         XCTAssertNil(diagnostics.extractDiagnosticsToString())
-        diagnostics.addMalformedEvent("event")
+        diagnostics.addMalformedEvent(DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "private-event")))
         XCTAssertNotNil(diagnostics.extractDiagnosticsToString())
         diagnostics.addErrorLog("log")
         XCTAssertNotNil(diagnostics.extractDiagnosticsToString())
@@ -35,11 +35,11 @@ final class DiagnosticsTests: XCTestCase {
     func testExtractDiagnostic() {
         let diagnostics = Diagnostics()
         XCTAssertNil(diagnostics.extractDiagnosticsToString())
-        diagnostics.addMalformedEvent("event")
+        diagnostics.addMalformedEvent(DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "private-event")))
         diagnostics.addErrorLog("log")
         let result = convertToDictionary(text: diagnostics.extractDiagnosticsToString()!)
-        XCTAssertEqual((result?["malformed_events"] as? [String]) ?? [], ["event"])
-        XCTAssertEqual((result?["error_logs"] as? [String]) ?? [], ["log"])
+        XCTAssertNil(result?["malformed_events"])
+        XCTAssertEqual(result?["error_logs"] as? [String], ["Malformed event JSON discarded: DecodingError.dataCorrupted", "log"])
         XCTAssertNil(diagnostics.extractDiagnosticsToString())
     }
 

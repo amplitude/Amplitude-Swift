@@ -53,15 +53,11 @@ class AnalyticsHttpClient {
             let requestCompletion: @Sendable (Data?, URLResponse?, Error?) -> Void = { [callbackQueue, configuration, logger] data, response, error in
                 callbackQueue.async {
                     if let error = error {
-                        let nsError = error as NSError
-                        if nsError.domain == NSURLErrorDomain {
-                            switch nsError.code {
-                            case NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorCannotFindHost, NSURLErrorAppTransportSecurityRequiresSecureConnection, NSURLErrorNotConnectedToInternet, NSURLErrorBadURL:
-                                logger?.error(message: "Conection failed with error: \(error.localizedDescription), marking offline")
-                                configuration.offline = true
-                            default:
-                                logger?.error(message: "Request failed with error: \(error.localizedDescription)")
-                            }
+                        if Self.shouldMarkOffline(error) {
+                            logger?.error(message: "Connection failed with error \(error.sanitizedDescription), marking offline")
+                            configuration.offline = true
+                        } else {
+                            logger?.error(message: "Request failed with error \(error.sanitizedDescription)")
                         }
                         completion(.failure(error))
                     } else if let httpResponse = response as? HTTPURLResponse {
@@ -70,8 +66,7 @@ class AnalyticsHttpClient {
                             completion(.success(httpResponse.statusCode))
                             logger?.debug(message: "Successfully completed request")
                         default:
-                            let response = String(data: data ?? Data(), encoding: .utf8) ?? ""
-                            logger?.error(message: "Response failed with code\(httpResponse.statusCode): \(response)")
+                            logger?.error(message: Self.describeFailedResponse(httpResponse, data: data))
                             completion(.failure(Exception.httpError(code: httpResponse.statusCode, data: data)))
                         }
                     } else {
@@ -81,7 +76,7 @@ class AnalyticsHttpClient {
             }
             return httpClient.send(request, completion: requestCompletion)
         } catch {
-            logger?.debug(message: "Failed to construct request")
+            logger?.debug(message: "Failed to construct request: \(error.sanitizedDescription)")
             callbackQueue.async {
                 completion(.failure(Exception.httpError(code: 500, data: nil)))
             }
@@ -151,7 +146,7 @@ class AnalyticsHttpClient {
             do {
                 return (try data.gzipped(), !data.isEmpty)
             } catch {
-                logger?.error(message: "Error compressing request body: \(error)")
+                logger?.error(message: "Error compressing request body: error \(error.sanitizedDescription)")
                 return (data, false)
             }
         } else {
@@ -174,6 +169,67 @@ class AnalyticsHttpClient {
 }
 
 extension AnalyticsHttpClient {
+    private static func shouldMarkOffline(_ error: Error) -> Bool {
+        let code: Int
+        if let custom = error as? any CustomNSError {
+            // A host transport may supply a URL error code. Bridging would also evaluate its userInfo.
+            guard type(of: custom).errorDomain == NSURLErrorDomain else { return false }
+            code = custom.errorCode
+        } else {
+            guard type(of: error) is NSError.Type else { return false }
+            let nsError = error as NSError
+            guard nsError.domain == NSURLErrorDomain else { return false }
+            code = nsError.code
+        }
+        switch code {
+        case NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorCannotFindHost,
+             NSURLErrorAppTransportSecurityRequiresSecureConnection, NSURLErrorNotConnectedToInternet, NSURLErrorBadURL:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Fields of Amplitude's error response that map field names to the indices of affected events.
+    private static let eventFieldErrorKeys = ["events_with_invalid_fields", "events_with_missing_fields"]
+
+    /// A proxy or custom endpoint controls the response, including its headers and JSON field names.
+    static func describeFailedResponse(_ response: HTTPURLResponse, data: Data?) -> String {
+        let mime = response.mimeType?.lowercased() ?? ""
+        let format = ["application/json", "text/html", "text/plain"].contains(mime) ? mime : "other"
+        let summary = "Response failed with code \(response.statusCode) (\(format), \(data?.count ?? 0) bytes)"
+        guard let data, let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return summary
+        }
+
+        var details: [String] = []
+        if let error = json["error"] as? String {
+            if error == "Invalid API key" || error.hasPrefix("Invalid API key:") {
+                details.append("error: Invalid API key")
+            } else if error == "Request missing required field" {
+                details.append("error: Request missing required field")
+            }
+        }
+        if let missing = json["missing_field"] as? String {
+            if ["api_key", "events"].contains(missing) {
+                details.append("missing_field: \(missing)")
+            } else if let field = BaseEvent.CodingKeys(rawValue: missing) {
+                details.append("missing_field: \(field.rawValue)")
+            }
+        }
+        for key in eventFieldErrorKeys {
+            guard let fields = json[key] as? [String: Any] else { continue }
+            let counts = fields.compactMap { name, value -> String? in
+                guard let field = BaseEvent.CodingKeys(rawValue: name), let indices = value as? [Int] else { return nil }
+                return "\(field.rawValue) (\(indices.count) events)"
+            }.sorted()
+            if !counts.isEmpty {
+                details.append("\(key): \(counts.joined(separator: ", "))")
+            }
+        }
+        return details.isEmpty ? summary : "\(summary): \(details.joined(separator: "; "))"
+    }
+
     enum HttpStatus: Int {
         case SUCCESS = 200
         case BAD_REQUEST = 400
@@ -183,8 +239,15 @@ extension AnalyticsHttpClient {
         case FAILED = 500
     }
 
-    enum Exception: Error {
+    enum Exception: SanitizableError {
         case invalidUrl(url: String)
         case httpError(code: Int, data: Data?)
+
+        var sanitizedDescription: String {
+            switch self {
+            case .invalidUrl: return "Exception: invalid URL"
+            case .httpError(let code, _): return "Exception: HTTP \(code)"
+            }
+        }
     }
 }

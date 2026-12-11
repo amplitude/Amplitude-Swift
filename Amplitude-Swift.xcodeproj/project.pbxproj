@@ -74,8 +74,8 @@
 		D01043612B6C5A8500F8173C /* SandboxHelperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D01043602B6C5A8500F8173C /* SandboxHelperTests.swift */; };
 		EA1F2CD92D8781950096A576 /* MethodSwizzlerTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA1F2CD82D8781950096A576 /* MethodSwizzlerTest.swift */; };
 		EA28FDA42DED997900848BBB /* InteractionsOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA28FDA32DED997900848BBB /* InteractionsOptions.swift */; };
-		EA2FD8862EE8A0E4002AB27E /* AmplitudeCoreFramework in Frameworks */ = {isa = PBXBuildFile; productRef = EA2FD8852EE8A0E4002AB27E /* AmplitudeCoreFramework */; };
-		EA2FD8882EE8A0EB002AB27E /* AmplitudeCoreNoUIKitFramework in Frameworks */ = {isa = PBXBuildFile; productRef = EA2FD8872EE8A0EB002AB27E /* AmplitudeCoreNoUIKitFramework */; };
+		EA2FD8862EE8A0E4002AB27E /* AmplitudeCore in Frameworks */ = {isa = PBXBuildFile; productRef = EA2FD8852EE8A0E4002AB27E /* AmplitudeCore */; };
+		EA2FD8882EE8A0EB002AB27E /* AmplitudeCoreNoUIKit in Frameworks */ = {isa = PBXBuildFile; productRef = EA2FD8872EE8A0EB002AB27E /* AmplitudeCoreNoUIKit */; };
 		EA2FD8932EECDD6F002AB27E /* AutocaptureManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA2FD8922EECDD6F002AB27E /* AutocaptureManager.swift */; };
 		EA2FD8942EECDD6F002AB27E /* AutocaptureManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA2FD8922EECDD6F002AB27E /* AutocaptureManager.swift */; };
 		EA5C95942D7A76B900DC8B3B /* NetworkSwizzler.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA5C95932D7A76B000DC8B3B /* NetworkSwizzler.swift */; };
@@ -397,7 +397,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 0;
 			files = (
-				EA2FD8882EE8A0EB002AB27E /* AmplitudeCoreNoUIKitFramework in Frameworks */,
+				EA2FD8882EE8A0EB002AB27E /* AmplitudeCoreNoUIKit in Frameworks */,
 				EAED9A502EE7B47E00A5FC08 /* AnalyticsConnectorFramework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -406,7 +406,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 0;
 			files = (
-				EA2FD8862EE8A0E4002AB27E /* AmplitudeCoreFramework in Frameworks */,
+				EA2FD8862EE8A0E4002AB27E /* AmplitudeCore in Frameworks */,
 				4EB530752CD2E46A00E961F4 /* AnalyticsConnectorFramework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -752,7 +752,7 @@
 			name = "Amplitude-Swift-NoUIKit";
 			packageProductDependencies = (
 				EAED99F72EE7B47E00A5FC08 /* AnalyticsConnectorFramework */,
-				EA2FD8872EE8A0EB002AB27E /* AmplitudeCoreNoUIKitFramework */,
+				EA2FD8872EE8A0EB002AB27E /* AmplitudeCoreNoUIKit */,
 			);
 			productName = Amplitude_Swift;
 			productReference = EAED9A5B2EE7B47E00A5FC08 /* AmplitudeSwiftNoUIKit.framework */;
@@ -774,7 +774,7 @@
 			name = "Amplitude-Swift";
 			packageProductDependencies = (
 				4EB530742CD2E46A00E961F4 /* AnalyticsConnectorFramework */,
-				EA2FD8852EE8A0E4002AB27E /* AmplitudeCoreFramework */,
+				EA2FD8852EE8A0E4002AB27E /* AmplitudeCore */,
 			);
 			productName = Amplitude_Swift;
 			productReference = "amplitude-swift::Amplitude-Swift::Product" /* AmplitudeSwift.framework */;
@@ -1510,8 +1510,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/amplitude/AmplitudeCore-Swift";
 			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 1.6.1;
+				kind = revision;
+				revision = 55501ef3fc5bb7f278bafbec3371051f80fcf812;
 			};
 		};
 		4EB530762CD2EB9700E961F4 /* XCRemoteSwiftPackageReference "analytics-connector-ios" */ = {
@@ -1529,15 +1529,15 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = AnalyticsConnectorFramework;
 		};
-		EA2FD8852EE8A0E4002AB27E /* AmplitudeCoreFramework */ = {
+		EA2FD8852EE8A0E4002AB27E /* AmplitudeCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 4E65A5382DA88C98004ED163 /* XCRemoteSwiftPackageReference "AmplitudeCore-Swift" */;
-			productName = AmplitudeCoreFramework;
+			productName = AmplitudeCore;
 		};
-		EA2FD8872EE8A0EB002AB27E /* AmplitudeCoreNoUIKitFramework */ = {
+		EA2FD8872EE8A0EB002AB27E /* AmplitudeCoreNoUIKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 4E65A5382DA88C98004ED163 /* XCRemoteSwiftPackageReference "AmplitudeCore-Swift" */;
-			productName = AmplitudeCoreNoUIKitFramework;
+			productName = AmplitudeCoreNoUIKit;
 		};
 		EAED99F72EE7B47E00A5FC08 /* AnalyticsConnectorFramework */ = {
 			isa = XCSwiftPackageProductDependency;

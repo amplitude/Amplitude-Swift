@@ -6,9 +6,9 @@
 //
 
 #if AMPLITUDE_DISABLE_UIKIT
-import AmplitudeCoreNoUIKit
+@_spi(Internal) import AmplitudeCoreNoUIKit
 #else
-import AmplitudeCore
+@_spi(Internal) import AmplitudeCore
 #endif
 import Foundation
 
@@ -17,6 +17,10 @@ public struct Plan: Codable {
     public var source: String?
     public var version: String?
     public var versionId: String?
+
+    private enum CodingKeys: String, LogSafeCodingKey {
+        case branch, source, version, versionId
+    }
 
     public init(branch: String? = nil, source: String? = nil, version: String? = nil, versionId: String? = nil) {
         self.branch = branch
@@ -30,7 +34,7 @@ public struct IngestionMetadata: Codable {
     public var sourceName: String?
     public var sourceVersion: String?
 
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, LogSafeCodingKey {
         case sourceName = "source_name"
         case sourceVersion = "source_version"
     }
