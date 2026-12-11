@@ -405,9 +405,12 @@ actor FakeDiagnosticsClient: CoreDiagnostics {
     let didLastRunCrash = false
 
     private let onIncrement: (@Sendable (String) -> Void)?
+    private let onRecordEvent: (@Sendable (String, [String: any Sendable]?) -> Void)?
 
-    init(onIncrement: (@Sendable (String) -> Void)? = nil) {
+    init(onIncrement: (@Sendable (String) -> Void)? = nil,
+         onRecordEvent: (@Sendable (String, [String: any Sendable]?) -> Void)? = nil) {
         self.onIncrement = onIncrement
+        self.onRecordEvent = onRecordEvent
     }
 
     func setTag(name: String, value: String) { }
@@ -428,7 +431,7 @@ actor FakeDiagnosticsClient: CoreDiagnostics {
 
     func recordHistogram(name: String, value: Double) { }
 
-    func recordEvent(name: String, properties: [String: any Sendable]?) { }
+    func recordEvent(name: String, properties: [String: any Sendable]?) { onRecordEvent?(name, properties) }
 
     func flush() async {}
 }
@@ -443,5 +446,53 @@ struct ClosureHttpClient: HttpClient {
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         await Task.yield()
         return try await handler(request)
+    }
+}
+
+// Capture messages before OSLog privacy handling, including custom logger consumers.
+final class CapturingLogger: Logger, @unchecked Sendable {
+    typealias LogLevel = LogLevelEnum
+    var logLevel = LogLevelEnum.debug.rawValue
+    private let lock = NSLock()
+    private var captured: [String] = []
+
+    var messages: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return captured
+    }
+
+    private func capture(_ message: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        captured.append(message)
+    }
+
+    func error(message: String) { capture(message) }
+    func warn(message: String) { capture(message) }
+    func log(message: String) { capture(message) }
+    func debug(message: String) { capture(message) }
+}
+
+// Identify holds a concrete ConsoleLogger, so its warnings are captured through a subclass.
+final class CapturingConsoleLogger: ConsoleLogger, @unchecked Sendable {
+    private let capturing = CapturingLogger()
+
+    var messages: [String] { capturing.messages }
+
+    override func error(message: String) { capturing.error(message: message) }
+    override func warn(message: String) { capturing.warn(message: message) }
+    override func log(message: String) { capturing.log(message: message) }
+    override func debug(message: String) { capturing.debug(message: message) }
+}
+
+extension BaseEvent {
+    func toString(file: StaticString = #filePath, line: UInt = #line) -> String {
+        do {
+            return try encodedJSONString()
+        } catch {
+            XCTFail("Could not encode event fixture: \(error)", file: file, line: line)
+            return ""
+        }
     }
 }
