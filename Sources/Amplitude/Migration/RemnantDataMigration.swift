@@ -1,5 +1,11 @@
 import Foundation
 
+#if AMPLITUDE_DISABLE_UIKIT
+@_spi(Internal) import AmplitudeCoreNoUIKit
+#else
+@_spi(Internal) import AmplitudeCore
+#endif
+
 class RemnantDataMigration {
     private static let DEVICE_ID_KEY = "device_id"
     private static let USER_ID_KEY = "user_id"
@@ -113,12 +119,12 @@ class RemnantDataMigration {
             let rowId = event["$rowId"] as? Int64
             let converted = convertLegacyEvent(rowId!, event)
             let jsonData = try JSONSerialization.data(withJSONObject: converted)
-            let convertedEvent = BaseEvent.fromString(jsonString: String(data: jsonData, encoding: .utf8)!)
+            let convertedEvent = try JSONDecoder().decode(BaseEvent.self, from: jsonData)
             try destinationStorage.write(key: StorageKey.EVENTS, value: convertedEvent)
             removeFromSource(rowId!)
             return rowId!
         } catch {
-            logger?.error(message: "event migration failed: \(error)")
+            logger?.error(message: "event migration failed: error \(error.sanitizedDescription)")
             return -1
         }
     }

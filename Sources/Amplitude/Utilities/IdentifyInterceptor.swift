@@ -1,5 +1,11 @@
 import Foundation
 
+#if AMPLITUDE_DISABLE_UIKIT
+@_spi(Internal) import AmplitudeCoreNoUIKit
+#else
+@_spi(Internal) import AmplitudeCore
+#endif
+
 public class IdentifyInterceptor {
     private struct Identity: Equatable {
         let userId: String?
@@ -44,7 +50,7 @@ public class IdentifyInterceptor {
         do {
             return try interceptIdentifyEvent(event)
         } catch {
-            logger?.error(message: "Error when intercept event: \(error.localizedDescription)")
+            logger?.error(message: "Error when intercept event: error \(error.sanitizedDescription)")
         }
 
         return event
