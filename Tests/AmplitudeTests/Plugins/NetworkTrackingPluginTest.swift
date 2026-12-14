@@ -115,6 +115,23 @@ final class NetworkTrackingPluginTest: XCTestCase {
     }
 
 #if !os(watchOS)
+    func testMalformedRemoteRulesKeepLocalRulesAndLogOnlyTheFieldPath() {
+        let local = NetworkTrackingOptions(captureRules: [.init(hosts: ["local.example"])])
+        for field in ["requestBody", "responseHeaders"] {
+            let logger = CapturingLogger()
+            let config: [String: Any] = [
+                "ignoreHosts": ["remote.example"],
+                "captureRules": [["hosts": ["private-host.example"], field: ["allowlist": "private-value"]]]
+            ]
+            let options = NetworkTrackingPlugin.overlay(config, on: local, logger: logger)
+            XCTAssertEqual(options.captureRules.map(\.hosts), [["local.example"]])
+            XCTAssertEqual(options.ignoreHosts, ["remote.example"])
+            XCTAssertEqual(logger.messages, [
+                "NetworkTrackingPlugin: Ignoring malformed remote capture rules: DecodingError.typeMismatch at <key>.\(field).allowlist"
+            ])
+        }
+    }
+
     func testDefaultNetworkTrackingOptionsShouldCapture500() throws {
         setupAmplitude()
         FakeURLProtocol.mockResponses = [.init(statusCode: 500)]

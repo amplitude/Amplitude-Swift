@@ -11,6 +11,18 @@ import XCTest
 
 // swiftlint:disable force_cast
 final class IdentifyTests: XCTestCase {
+    func testIgnoredOperationWarningsOmitThePropertyName() {
+        let logger = CapturingConsoleLogger()
+        let identify = Identify()
+        identify.logger = logger
+        identify.set(property: "marker-property-name", value: nil)
+        identify.set(property: "marker-property-name", value: "first")
+        identify.set(property: "marker-property-name", value: "second")
+
+        XCTAssertEqual(logger.messages.count, 2)
+        XCTAssertFalse(logger.messages.contains { $0.contains("marker-property-name") }, "\(logger.messages)")
+    }
+
     func testSetOperation_withEmptyProperty() {
         let identify = Identify()
         identify.set(property: "", value: "test-value")

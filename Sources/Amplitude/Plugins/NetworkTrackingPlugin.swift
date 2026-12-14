@@ -6,6 +6,12 @@
 //
 
 import Foundation
+
+#if AMPLITUDE_DISABLE_UIKIT
+@_spi(Internal) import AmplitudeCoreNoUIKit
+#else
+@_spi(Internal) import AmplitudeCore
+#endif
 import ObjectiveC
 
 private let SAFE_HEADERS: [String] = [
@@ -75,6 +81,10 @@ public struct NetworkTrackingOptions {
         public let allowlist: [String]
         public let captureSafeHeaders: Bool
 
+        private enum CodingKeys: String, LogSafeCodingKey {
+            case allowlist, captureSafeHeaders
+        }
+
         public init(allowlist: [String] = [], captureSafeHeaders: Bool = true) {
             self.allowlist = allowlist
             self.captureSafeHeaders = captureSafeHeaders
@@ -84,6 +94,10 @@ public struct NetworkTrackingOptions {
     public struct CaptureBody: Decodable {
         public let allowlist: [String]
         public let excludelist: [String]
+
+        private enum CodingKeys: String, LogSafeCodingKey {
+            case allowlist, excludelist
+        }
 
         public init(allowlist: [String], excludelist: [String] = []) {
             self.allowlist = allowlist
@@ -110,7 +124,7 @@ public struct NetworkTrackingOptions {
         public let responseBody: CaptureBody?
 
         // Custom CodingKeys to handle the urls/urlsRegex split in JSON
-        private enum CodingKeys: String, CodingKey {
+        private enum CodingKeys: String, LogSafeCodingKey {
             case hosts
             case urls
             case urlsRegex
@@ -193,15 +207,6 @@ public struct NetworkTrackingOptions {
             self.requestBody = requestBody
             self.responseBody = responseBody
         }
-
-        static func fromRemoteConfig(_ configs: [[String: Any]]) -> [Self]? {
-            guard !configs.isEmpty,
-                  let data = try? JSONSerialization.data(withJSONObject: configs),
-                  let rules = try? JSONDecoder().decode([CaptureRule].self, from: data) else {
-                return nil
-            }
-            return rules
-        }
     }
 
     public var captureRules: [CaptureRule]
@@ -274,14 +279,15 @@ class NetworkTrackingPlugin: UtilityPlugin, NetworkTaskListener {
                 NetworkSwizzler.shared.removeListener(self)
                 return
             }
-            compileConfig(Self.overlay(state.config, on: originalOptions))
+            compileConfig(Self.overlay(state.config, on: originalOptions, logger: logger))
         }
     }
 
     /// `localOptions` with the fields present in a remote `networkTracking` section replacing
     /// theirs. Always starts from the local options, so a field the remote section omits (or
     /// sends malformed) keeps its local value rather than an earlier remote one.
-    static func overlay(_ remoteOptions: [String: Any]?, on localOptions: NetworkTrackingOptions) -> NetworkTrackingOptions {
+    static func overlay(_ remoteOptions: [String: Any]?, on localOptions: NetworkTrackingOptions,
+                        logger: (any Logger)?) -> NetworkTrackingOptions {
         var options = localOptions
         if let ignoreHosts = remoteOptions?["ignoreHosts"] as? [String] {
             options.ignoreHosts = ignoreHosts
@@ -289,9 +295,16 @@ class NetworkTrackingPlugin: UtilityPlugin, NetworkTaskListener {
         if let ignoreAmplitudeRequests = remoteOptions?["ignoreAmplitudeRequests"] as? Bool {
             options.ignoreAmplitudeRequests = ignoreAmplitudeRequests
         }
-        if let captureRules = remoteOptions?["captureRules"] as? [[String: Any]],
-           let rules = NetworkTrackingOptions.CaptureRule.fromRemoteConfig(captureRules) {
-            options.captureRules = rules
+        if let captureRules = remoteOptions?["captureRules"] {
+            do {
+                let data = try JSONSerialization.data(withJSONObject: captureRules, options: .fragmentsAllowed)
+                let rules = try JSONDecoder().decode([NetworkTrackingOptions.CaptureRule].self, from: data)
+                if !rules.isEmpty {
+                    options.captureRules = rules
+                }
+            } catch {
+                logger?.warn(message: "NetworkTrackingPlugin: Ignoring malformed remote capture rules: \(error.sanitizedDescription)")
+            }
         }
         return options
     }
@@ -310,7 +323,7 @@ class NetworkTrackingPlugin: UtilityPlugin, NetworkTaskListener {
                 NetworkSwizzler.shared.addListener(self)
             }
         } catch {
-            logger?.error(message: "NetworkTrackingPlugin: Failed to parse options: \(trackingOptions), error: \(error.localizedDescription)")
+            logger?.error(message: "NetworkTrackingPlugin: Failed to parse options: error \(error.sanitizedDescription)")
             optOut = true
             NetworkSwizzler.shared.removeListener(self)
         }
@@ -358,11 +371,11 @@ class NetworkTrackingPlugin: UtilityPlugin, NetworkTaskListener {
               task.state != .completed,
               task.state != .canceling,
               let request = task.originalRequest,
-              let url = request.url,
+              request.url != nil,
               ruleForRequest(request) != nil
         else { return }
 
-        logger?.debug(message: "NetworkTrackingPlugin: onTaskResume(\(task)) for \(url)")
+        logger?.debug(message: "NetworkTrackingPlugin: Tracked task resumed")
 
         if task.amp_requestTimestamp == nil {
             task.amp_requestTimestamp = Int64(NSDate().timeIntervalSince1970 * 1000)
@@ -375,7 +388,7 @@ class NetworkTrackingPlugin: UtilityPlugin, NetworkTaskListener {
               let url: URL = request.url,
               let rule = ruleForRequest(request) else { return }
 
-        logger?.debug(message: "NetworkTrackingPlugin: setState: \(state) for \(url)")
+        logger?.debug(message: "NetworkTrackingPlugin: Tracked task state: \(state.rawValue)")
 
         let response = task.response as? HTTPURLResponse
         let statusCode = response?.statusCode ?? 0
