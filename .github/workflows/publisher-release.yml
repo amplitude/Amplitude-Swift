@@ -149,7 +149,7 @@ jobs:
           VERSION: ${{ steps.edits.outputs.version }}
         run: |
           for framework in AmplitudeSwift AmplitudeSwiftNoUIKit; do
-            zip -r -y "$framework.xcframework.zip" "$framework.xcframework"
+            zip -q -r -y "$framework.xcframework.zip" "$framework.xcframework"
             binary="$RUNNER_TEMP/$framework-ios"
             unzip -p "$framework.xcframework.zip" "$framework.xcframework/ios-arm64/$framework.framework/$framework" > "$binary"
             if ! grep -a -q -F "$VERSION" "$binary"; then
