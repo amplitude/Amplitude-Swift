@@ -13,6 +13,8 @@ const files = ["CHANGELOG.md", "Sources/Amplitude/Constants.swift"];
 const assetNames = ["AmplitudeSwift.xcframework.zip", "AmplitudeSwiftNoUIKit.xcframework.zip"];
 const shaPattern = /^[0-9a-f]{40}$/;
 const passing = new Set(["success", "neutral", "skipped"]);
+const requiredWorkflows = [".github/workflows/unit-test.yml", ".github/workflows/lint.yml"];
+const runUrl = (runId) => `https://github.com/${publisher}/actions/runs/${runId}`;
 
 function githubApi(token) {
   return async (path, { method = "GET", body, missing = false } = {}) => {
@@ -86,22 +88,31 @@ async function branchHead(api, plan, branch) {
   const commit = await api(`${repo}/git/commits/${ref.object.sha}`);
   assert(
     commit.tree.sha === plan.preparedTreeSha && same(commit.parents.map((parent) => parent.sha), [plan.sourceSha]),
-    `Branch ${branch} holds a different commit. Delete it and run prepare again.`,
+    `Branch ${branch} holds a different commit, for example from a prepare on another UTC day. ` +
+      "Delete the branch, which closes its PR, and run prepare again.",
   );
   return commit.sha;
 }
 
-function pullRequestBody(plan, runUrl) {
-  const rows = [
-    ["Source SHA", `\`${plan.sourceSha}\``],
-    ["Workflow SHA", `\`${plan.prepareWorkflowSha}\``],
-    ["Prepare run", runUrl],
+// The rows that tie a release PR to one prepare run and its zips. verify requires them in the merged PR.
+function runRows(plan, runId) {
+  return [
+    ["Prepare run", runUrl(runId)],
     ...plan.assets.map(({ name, sha256 }) => [`\`${name}\``, `sha256 \`${sha256}\``]),
-  ];
-  return `${plan.notes.trim()}\n\n| | |\n| --- | --- |\n${rows.map((row) => `| ${row.join(" | ")} |`).join("\n")}\n`;
+  ].map((row) => `| ${row.join(" | ")} |`);
 }
 
-export async function prepare({ api, draftDir, assetsDir, runUrl }) {
+function pullRequestBody(plan, runId) {
+  const rows = [
+    `| Source SHA | \`${plan.sourceSha}\` |`,
+    `| Workflow SHA | \`${plan.prepareWorkflowSha}\` |`,
+    ...runRows(plan, runId),
+  ];
+  return `${plan.notes.trim()}\n\n| | |\n| --- | --- |\n${rows.join("\n")}\n`;
+}
+
+export async function prepare({ api, draftDir, assetsDir, runId }) {
+  assert(Number.isSafeInteger(runId), "Expected a numeric run ID.");
   const draft = checkPlan(JSON.parse(await readFile(join(draftDir, "plan.json"), "utf8")));
   const assets = JSON.parse(await readFile(join(assetsDir, "assets.json"), "utf8"));
   assert(validAssets(assets), "Invalid assets.json.");
@@ -134,14 +145,15 @@ export async function prepare({ api, draftDir, assetsDir, runUrl }) {
     head = commit.sha;
   }
 
-  const body = pullRequestBody(plan, runUrl);
-  const pulls = await api(`${repo}/pulls?state=all&head=amplitude:${encodeURIComponent(branch)}`);
-  assert(pulls.length <= 1, `More than one pull request uses ${branch}.`);
+  const body = pullRequestBody(plan, runId);
+  // Closed PRs stay listed under their head branch after it is deleted, so only open ones count.
+  const pulls = await api(`${repo}/pulls?state=open&head=amplitude:${encodeURIComponent(branch)}`);
+  assert(pulls.length <= 1, `More than one open pull request uses ${branch}.`);
   let [pr] = pulls;
   if (pr) {
     assert(
-      pr.state === "open" && pr.head.sha === head && pr.base.ref === "main" && pr.base.repo.id === repositoryId,
-      `Pull request #${pr.number} for ${branch} is closed or differs. Delete the branch and run prepare again.`,
+      pr.head.sha === head && pr.base.ref === "main" && pr.base.repo.id === repositoryId,
+      `Pull request #${pr.number} for ${branch} differs. Delete the branch, which closes the PR, and run prepare again.`,
     );
     if (pr.body !== body) pr = await api(`${repo}/pulls/${pr.number}`, { method: "PATCH", body: { body } });
   } else {
@@ -154,8 +166,9 @@ export async function prepare({ api, draftDir, assetsDir, runUrl }) {
 export async function verify({ api, plan, releasePr, prepareRunId, runId, workflowSha, assetsDir }) {
   checkPlan(plan, { final: true });
   assert([releasePr, prepareRunId, runId].every(Number.isSafeInteger), "Expected numeric PR, prepare run and run IDs.");
+  // Read attempt 1: the run endpoint reports the latest attempt, and a rerun must not void a successful prepare.
   const [prepareRun, thisRun] = await Promise.all([
-    api(`/repos/${publisher}/actions/runs/${prepareRunId}`),
+    api(`/repos/${publisher}/actions/runs/${prepareRunId}/attempts/1`),
     api(`/repos/${publisher}/actions/runs/${runId}`),
   ]);
   const pinned = (run) =>
@@ -179,10 +192,16 @@ export async function verify({ api, plan, releasePr, prepareRunId, runId, workfl
       pr.head.ref === branchName(plan) && shaPattern.test(pr.merge_commit_sha),
     `Pull request #${releasePr} is not the merged release PR for ${plan.tag}.`,
   );
-  const [main, merge, checks] = await Promise.all([
+  // A later prepare rewrites the PR body with its own run and zips; publish only what the PR showed.
+  assert(
+    runRows(plan, prepareRunId).every((row) => pr.body?.includes(row)),
+    `Pull request #${releasePr} does not show run ${prepareRunId} and its zips. Publish with the run the PR shows.`,
+  );
+  const [main, merge, checks, workflowRuns] = await Promise.all([
     api(`${repo}/branches/main`),
     api(`${repo}/git/commits/${pr.merge_commit_sha}`),
     api(`${repo}/commits/${pr.head.sha}/check-runs?per_page=100`),
+    api(`${repo}/actions/runs?head_sha=${pr.head.sha}&per_page=100`),
   ]);
   assert(main.protected === true, "Amplitude-Swift main is not protected.");
   assert(
@@ -194,6 +213,15 @@ export async function verify({ api, plan, releasePr, prepareRunId, runId, workfl
       checks.check_runs.every((run) => run.status === "completed" && passing.has(run.conclusion)),
     `Checks on the release PR head ${pr.head.sha} are missing, pending or failed.`,
   );
+  for (const path of requiredWorkflows) {
+    const [latest] = workflowRuns.workflow_runs
+      .filter((run) => run.path === path && run.head_sha === pr.head.sha)
+      .sort((a, b) => b.id - a.id);
+    assert(
+      latest?.status === "completed" && latest.conclusion === "success",
+      `${path} has not succeeded on the release PR head ${pr.head.sha}.`,
+    );
+  }
   await readAssets(assetsDir, plan.assets);
   return pr.merge_commit_sha;
 }
@@ -236,7 +264,11 @@ export async function publish({ api, plan, mergeSha, assetsDir }) {
     }
     release = await api(`${repo}/releases/${release.id}`);
     assertReleaseAssets(release, plan, `Draft release ${plan.tag} has assets other than the plan's.`);
-    release = await api(`${repo}/releases/${release.id}`, { method: "PATCH", body: { draft: false, make_latest: "true" } });
+    // Reset the metadata too: an existing draft may have been created or edited by hand.
+    release = await api(`${repo}/releases/${release.id}`, {
+      method: "PATCH",
+      body: { name: plan.tag, body: plan.notes, prerelease: false, draft: false, make_latest: "true" },
+    });
   }
   assertReleaseAssets(
     release,
@@ -264,9 +296,8 @@ async function main() {
   const api = githubApi(process.env.GH_TOKEN);
 
   if (command === "prepare") {
-    const { GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID } = process.env;
-    const runUrl = `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}`;
-    const plan = await prepare({ api, draftDir: values.draft, assetsDir: values.assets, runUrl });
+    const runId = id(process.env.GITHUB_RUN_ID);
+    const plan = await prepare({ api, draftDir: values.draft, assetsDir: values.assets, runId });
     await mkdir(dirname(resolve(values.out)), { recursive: true });
     await writeFile(values.out, `${JSON.stringify(plan, null, 2)}\n`);
     await writeOutput("release_pr", plan.releasePr);

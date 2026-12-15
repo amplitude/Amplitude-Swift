@@ -32,6 +32,14 @@ const draft = {
   files: ["CHANGELOG.md", "Sources/Amplitude/Constants.swift"],
 };
 const plan = { ...draft, releasePr: 512, assets };
+const runLink = (runId) => `https://github.com/amplitude/sdk-publisher/actions/runs/${runId}`;
+// The PR body rows that verify ties to one prepare run.
+const prBody = (runId, zipAssets = assets) =>
+  [
+    draft.notes,
+    `| Prepare run | ${runLink(runId)} |`,
+    ...zipAssets.map(({ name, sha256 }) => `| \`${name}\` | sha256 \`${sha256}\` |`),
+  ].join("\n");
 
 async function directories(t) {
   const root = await mkdtemp(join(tmpdir(), "github-test-"));
@@ -61,7 +69,9 @@ function fakeGitHub() {
     pulls: [],
     releases: [],
     runs: new Map(),
+    attempts: new Map(),
     checks: new Map(),
+    workflowRuns: [],
     writes: [],
   };
   const pull = (number) => state.pulls.find((pr) => pr.number === Number(number));
@@ -83,11 +93,11 @@ function fakeGitHub() {
       state.refs.set(ref, { sha: body.sha, type: "commit" });
       return { ref: body.ref };
     }],
-    ["GET", /\/pulls\?state=all&head=amplitude:(.+)$/, ([head]) =>
-      state.pulls.filter((pr) => pr.head.ref === decodeURIComponent(head))],
+    ["GET", /\/pulls\?state=open&head=amplitude:(.+)$/, ([head]) =>
+      state.pulls.filter((pr) => pr.state === "open" && pr.head.ref === decodeURIComponent(head))],
     ["POST", /\/pulls$/, (_, body) => {
       const head = { ref: body.head, sha: state.refs.get(`heads/${body.head}`).sha, repo: { id: 558997893 } };
-      const pr = { number: 512, state: "open", title: body.title, body: body.body, head, base: { ref: body.base, repo: { id: 558997893 } } };
+      const pr = { number: 512 + state.pulls.length, state: "open", title: body.title, body: body.body, head, base: { ref: body.base, repo: { id: 558997893 } } };
       state.pulls.push(pr);
       return pr;
     }],
@@ -99,6 +109,11 @@ function fakeGitHub() {
       return { total_count: checkRuns.length, check_runs: checkRuns };
     }],
     ["GET", /\/actions\/runs\/(\d+)$/, ([runId]) => state.runs.get(Number(runId))],
+    ["GET", /\/actions\/runs\/(\d+)\/attempts\/1$/, ([runId]) => state.attempts.get(Number(runId))],
+    ["GET", /^\/repos\/amplitude\/Amplitude-Swift\/actions\/runs\?head_sha=(\w+)&per_page=100$/, ([sha]) => {
+      const workflowRuns = state.workflowRuns.filter((run) => run.head_sha === sha);
+      return { total_count: workflowRuns.length, workflow_runs: workflowRuns };
+    }],
     ["GET", /\/releases\?per_page=100$/, () => state.releases],
     ["POST", /\/releases$/, (_, body) => {
       const created = { id: state.releases.length + 1, ...body, assets: [] };
@@ -137,7 +152,7 @@ function fakeGitHub() {
 
 test("prepare opens a release PR whose commit GitHub builds and signs", async (t) => {
   const { api, state } = fakeGitHub();
-  const result = await prepare({ api, ...(await directories(t)), runUrl: "https://github.com/amplitude/sdk-publisher/actions/runs/9" });
+  const result = await prepare({ api, ...(await directories(t)), runId: 9 });
 
   assert.deepEqual(Object.keys(result), [
     "schemaVersion", "repositoryId", "releasePr", "sourceSha", "prepareWorkflowSha", "lane", "preparedTreeSha",
@@ -152,31 +167,52 @@ test("prepare opens a release PR whose commit GitHub builds and signs", async (t
   assert.equal(pr.title, "chore(release): 1.20.4");
   assert.equal(pr.base.ref, "main");
   assert.ok(pr.body.startsWith(draft.notes.trim()));
-  for (const text of [SOURCE, WORKFLOW, "actions/runs/9", ...assets.map((asset) => asset.sha256)]) assert.ok(pr.body.includes(text));
+  for (const text of [SOURCE, WORKFLOW, runLink(9), ...assets.map((asset) => asset.sha256)]) assert.ok(pr.body.includes(text));
 });
 
 test("prepare reuses the branch and PR on a rerun", async (t) => {
   const { api, state } = fakeGitHub();
   const dirs = await directories(t);
-  await prepare({ api, ...dirs, runUrl: "https://example.test/runs/1" });
+  await prepare({ api, ...dirs, runId: 1 });
   const first = state.writes.length;
-  const again = await prepare({ api, ...dirs, runUrl: "https://example.test/runs/1" });
+  const again = await prepare({ api, ...dirs, runId: 1 });
   assert.equal(again.releasePr, 512);
   assert.equal(state.writes.length, first);
   assert.equal(state.pulls.length, 1);
 });
 
+test("prepare points the PR at the latest run", async (t) => {
+  const { api, state } = fakeGitHub();
+  const dirs = await directories(t);
+  await prepare({ api, ...dirs, runId: 1 });
+  await prepare({ api, ...dirs, runId: 2 });
+  assert.equal(state.pulls.length, 1);
+  assert.ok(state.pulls[0].body.includes(`| Prepare run | ${runLink(2)} |`));
+  assert.ok(!state.pulls[0].body.includes(runLink(1)));
+});
+
+test("prepare opens a new PR after the earlier one was closed and its branch deleted", async (t) => {
+  const { api, state } = fakeGitHub();
+  const dirs = await directories(t);
+  await prepare({ api, ...dirs, runId: 1 });
+  state.pulls[0].state = "closed";
+  state.refs.delete(`heads/${BRANCH}`);
+  const again = await prepare({ api, ...dirs, runId: 2 });
+  assert.equal(again.releasePr, 513);
+  assert.deepEqual(state.pulls.map((pr) => pr.state), ["closed", "open"]);
+});
+
 test("prepare refuses to write when main moved", async (t) => {
   const { api, state } = fakeGitHub();
   state.main = "9".repeat(40);
-  await assert.rejects(prepare({ api, ...(await directories(t)), runUrl: "u" }), /main has moved/);
+  await assert.rejects(prepare({ api, ...(await directories(t)), runId: 1 }), /main has moved/);
   assert.deepEqual(state.writes, []);
 });
 
 test("prepare refuses a tree that differs from the plan", async (t) => {
   const { api, state } = fakeGitHub();
   state.builtTree = "9".repeat(40);
-  await assert.rejects(prepare({ api, ...(await directories(t)), runUrl: "u" }), /expects/);
+  await assert.rejects(prepare({ api, ...(await directories(t)), runId: 1 }), /expects/);
   assert.equal(state.refs.size, 0);
 });
 
@@ -184,7 +220,7 @@ test("prepare refuses zips that differ from assets.json", async (t) => {
   const { api, state } = fakeGitHub();
   const dirs = await directories(t);
   await writeFile(join(dirs.assetsDir, "AmplitudeSwift.xcframework.zip"), "tampered");
-  await assert.rejects(prepare({ api, ...dirs, runUrl: "u" }), /sha256/);
+  await assert.rejects(prepare({ api, ...dirs, runId: 1 }), /sha256/);
   assert.deepEqual(state.writes, []);
 });
 
@@ -206,17 +242,22 @@ function mergedRelease() {
     ],
   });
   state.runs.set(100, run(100));
+  state.attempts.set(100, run(100));
   state.runs.set(200, { ...run(200), status: "in_progress", conclusion: null });
   state.commits.set(MERGE, { sha: MERGE, tree: { sha: TREE }, parents: [{ sha: SOURCE }] });
   state.checks.set(HEAD, [
     { name: "Unit Test", status: "completed", conclusion: "success" },
-    { name: "Lint", status: "completed", conclusion: "skipped" },
+    { name: "Lint", status: "completed", conclusion: "success" },
+    { name: "Release tooling", status: "completed", conclusion: "skipped" },
   ]);
+  const workflowRun = (id, path, conclusion = "success") => ({ id, path, head_sha: HEAD, status: "completed", conclusion });
+  state.workflowRuns.push(workflowRun(1, ".github/workflows/unit-test.yml"), workflowRun(2, ".github/workflows/lint.yml"));
   state.pulls.push({
     number: 512,
     state: "closed",
     merged: true,
     merge_commit_sha: MERGE,
+    body: prBody(100),
     head: { ref: BRANCH, sha: HEAD, repo: { id: 558997893 } },
     base: { ref: "main", repo: { id: 558997893 } },
   });
@@ -231,13 +272,28 @@ test("verify returns the merge SHA of an approved release", async (t) => {
   assert.equal(await verify({ api, ...verifyArgs, assetsDir }), MERGE);
 });
 
+test("verify accepts a successful prepare that was re-run later", async (t) => {
+  const { api, state } = mergedRelease();
+  Object.assign(state.runs.get(100), { run_attempt: 2, conclusion: "failure" });
+  const { assetsDir } = await directories(t);
+  assert.equal(await verify({ api, ...verifyArgs, assetsDir }), MERGE);
+});
+
+test("verify judges a required workflow by its latest run", async (t) => {
+  const { api, state } = mergedRelease();
+  state.workflowRuns.push({ id: 0, path: ".github/workflows/unit-test.yml", head_sha: HEAD, status: "completed", conclusion: "failure" });
+  const { assetsDir } = await directories(t);
+  assert.equal(await verify({ api, ...verifyArgs, assetsDir }), MERGE);
+});
+
 test("verify rejects releases that were not approved as planned", async (t) => {
   const { assetsDir } = await directories(t);
   const cases = {
-    "prepare run was re-run": (state) => { state.runs.get(100).run_attempt = 2; },
-    "prepare run failed": (state) => { state.runs.get(100).conclusion = "failure"; },
-    "prepare run came from another caller": (state) => { state.runs.get(100).path = ".github/workflows/other.yml"; },
-    "prepare run used another workflow revision": (state) => { state.runs.get(100).referenced_workflows[0].sha = HEAD; },
+    "first prepare attempt failed": (state) => { state.attempts.get(100).conclusion = "failure"; },
+    "prepare run came from another caller": (state) => { state.attempts.get(100).path = ".github/workflows/other.yml"; },
+    "prepare run used another workflow revision": (state) => { state.attempts.get(100).referenced_workflows[0].sha = HEAD; },
+    "PR shows a later prepare run": (state) => { state.pulls[0].body = prBody(101); },
+    "PR shows other zips": (state) => { state.pulls[0].body = prBody(100, assets.map(({ name }) => ({ name, sha256: digest("other") }))); },
     "PR is not merged": (state) => { state.pulls[0].merged = false; },
     "PR came from another branch": (state) => { state.pulls[0].head.ref = "feature"; },
     "main is not protected": (state) => { state.protected = false; },
@@ -246,6 +302,12 @@ test("verify rejects releases that were not approved as planned", async (t) => {
     "a check failed": (state) => { state.checks.get(HEAD)[0].conclusion = "failure"; },
     "a check is still running": (state) => { state.checks.get(HEAD)[0].status = "in_progress"; },
     "no checks ran": (state) => { state.checks.set(HEAD, []); },
+    "Unit Test did not run": (state) => { state.workflowRuns = state.workflowRuns.filter((run) => !run.path.endsWith("unit-test.yml")); },
+    "Unit Test failed": (state) => { state.workflowRuns[0].conclusion = "failure"; },
+    "Lint was skipped": (state) => { state.workflowRuns[1].conclusion = "skipped"; },
+    "latest Unit Test run failed": (state) => {
+      state.workflowRuns.push({ id: 3, path: ".github/workflows/unit-test.yml", head_sha: HEAD, status: "completed", conclusion: "failure" });
+    },
   };
   for (const [name, mutate] of Object.entries(cases)) {
     await t.test(name, async () => {
@@ -297,11 +359,17 @@ test("publish completes a partial draft", async (t) => {
   state.releases.push({
     id: 7,
     tag_name: "v1.20.4",
+    name: "hand-made draft",
+    body: "stale notes",
+    prerelease: true,
     draft: true,
     assets: [{ id: 70, name: "AmplitudeSwift.xcframework.zip", digest: `sha256:${digest("partial")}` }],
   });
   await publish({ api, plan, mergeSha: MERGE, assetsDir });
   assert.equal(state.releases[0].draft, false);
+  assert.equal(state.releases[0].name, "v1.20.4");
+  assert.equal(state.releases[0].body, plan.notes);
+  assert.equal(state.releases[0].prerelease, false);
   assert.deepEqual(publishedAssets(state).sort((a, b) => a.name.localeCompare(b.name)), assets);
 });
 
