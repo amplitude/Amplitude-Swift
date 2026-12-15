@@ -1,0 +1,340 @@
+name: Publisher release
+
+# Called only by amplitude/sdk-publisher/.github/workflows/amplitude-swift.yml, pinned by full SHA.
+# In a called workflow the github context is the caller's, so every checkout names its repository and ref.
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: dry-run, prepare or publish
+        type: string
+        required: true
+      release_pr:
+        description: Merged release PR number (publish)
+        type: string
+        default: ''
+      prepare_run_id:
+        description: sdk-publisher run ID of the prepare that opened the PR (publish)
+        type: string
+        default: ''
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  source:
+    if: inputs.mode == 'dry-run' || inputs.mode == 'prepare'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      source_sha: ${{ steps.main.outputs.source_sha }}
+    steps:
+      - name: Read the protected main tip
+        id: main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha="$(gh api repos/amplitude/Amplitude-Swift/branches/main --jq 'select(.protected == true) | .commit.sha')"
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::Amplitude-Swift main must be protected.'
+            exit 1
+          fi
+          echo "source_sha=$sha" >> "$GITHUB_OUTPUT"
+
+  plan:
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: amplitude/Amplitude-Swift
+          ref: ${{ needs.source.outputs.source_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.23.4"
+
+      - name: Install release dependencies
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.34.8 --activate
+          pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Plan the release
+        id: plan
+        env:
+          SOURCE_SHA: ${{ needs.source.outputs.source_sha }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          node scripts/release/plan.mjs --source-sha "$SOURCE_SHA" --workflow-sha "$WORKFLOW_SHA" \
+            --out "$RUNNER_TEMP/release-draft"
+
+      - name: Upload release draft
+        if: steps.plan.outputs.release == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-draft
+          path: ${{ runner.temp }}/release-draft/
+          if-no-files-found: error
+          retention-days: 30
+
+  build:
+    needs: [source, plan]
+    if: needs.plan.outputs.release == 'true'
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: amplitude/Amplitude-Swift
+          ref: ${{ needs.source.outputs.source_sha }}
+          persist-credentials: false
+
+      - name: Download release draft
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-draft
+          path: ${{ runner.temp }}/release-draft
+
+      - name: Apply the release edits
+        id: edits
+        run: |
+          draft="$RUNNER_TEMP/release-draft"
+          files="$(jq -r '.files | join(" ")' "$draft/plan.json")"
+          for file in $files; do
+            cp "$draft/$file" "$file"
+          done
+          git add -- $files
+          tree="$(git write-tree)"
+          expected="$(jq -r '.preparedTreeSha' "$draft/plan.json")"
+          if [[ "$tree" != "$expected" ]]; then
+            echo "::error::Edited tree $tree differs from the planned tree $expected."
+            exit 1
+          fi
+          echo "version=$(jq -r '.version' "$draft/plan.json")" >> "$GITHUB_OUTPUT"
+
+      - name: Set Xcode 26.0
+        run: sudo xcode-select -switch /Applications/Xcode_26.0.app
+
+      - name: Install required platforms
+        run: |
+          xcrun simctl list > /dev/null
+          for platform in tvOS watchOS visionOS; do
+            sudo xcodebuild -downloadPlatform "$platform"
+          done
+
+      - name: Build xcframeworks
+        run: scripts/build_framework.sh
+
+      - name: Zip, check and hash xcframeworks
+        working-directory: .build/artifacts
+        env:
+          VERSION: ${{ steps.edits.outputs.version }}
+        run: |
+          for framework in AmplitudeSwift AmplitudeSwiftNoUIKit; do
+            zip -r -y "$framework.xcframework.zip" "$framework.xcframework"
+            binary="$RUNNER_TEMP/$framework-ios"
+            unzip -p "$framework.xcframework.zip" "$framework.xcframework/ios-arm64/$framework.framework/$framework" > "$binary"
+            if ! grep -a -q -F "$VERSION" "$binary"; then
+              echo "::error::$framework.xcframework.zip does not contain SDK version $VERSION."
+              exit 1
+            fi
+            jq -n --arg name "$framework.xcframework.zip" \
+              --arg sha256 "$(shasum -a 256 "$framework.xcframework.zip" | cut -d ' ' -f 1)" \
+              '{name: $name, sha256: $sha256}'
+          done | jq -s . > assets.json
+          cat assets.json
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-assets
+          path: |
+            .build/artifacts/AmplitudeSwift.xcframework.zip
+            .build/artifacts/AmplitudeSwiftNoUIKit.xcframework.zip
+            .build/artifacts/assets.json
+          if-no-files-found: error
+          retention-days: 30
+
+  open-pr:
+    needs: [plan, build]
+    if: inputs.mode == 'prepare' && needs.plan.outputs.release == 'true'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 15
+    environment: amplitude-swift-github-prepare
+    permissions:
+      id-token: write
+    steps:
+      - name: Checkout release tooling
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: amplitude/Amplitude-Swift
+          ref: ${{ job.workflow_sha }}
+          path: tooling
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.23.4"
+
+      - name: Download release draft
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-draft
+          path: ${{ runner.temp }}/release-draft
+
+      - name: Download release assets
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release-assets
+
+      - name: Get a release PR token
+        id: octo
+        uses: amplitude/actions/octo-sts@a225e85fb977d92a74516d364726e42be4408907 # v0
+        with:
+          domain: octo-sts.ops.amplitude.com
+          scope: amplitude/Amplitude-Swift
+          identity: sdk-publisher-amplitude-swift-prepare
+
+      - name: Open or reuse the release PR
+        id: pr
+        env:
+          GH_TOKEN: ${{ steps.octo.outputs.token }}
+        run: |
+          node tooling/scripts/release/github.mjs prepare --draft "$RUNNER_TEMP/release-draft" \
+            --assets "$RUNNER_TEMP/release-assets" --out "$RUNNER_TEMP/release-plan/release-plan.json"
+
+      - name: Upload release plan
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-plan-558997893-${{ steps.pr.outputs.release_pr }}
+          path: ${{ runner.temp }}/release-plan/release-plan.json
+          if-no-files-found: error
+          retention-days: 30
+
+  verify:
+    if: inputs.mode == 'publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+    outputs:
+      merge_sha: ${{ steps.verify.outputs.merge_sha }}
+    steps:
+      - name: Checkout release tooling
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: amplitude/Amplitude-Swift
+          ref: ${{ job.workflow_sha }}
+          path: tooling
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.23.4"
+
+      - name: Download release plan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-plan-558997893-${{ inputs.release_pr }}
+          path: ${{ runner.temp }}/release-plan
+          run-id: ${{ inputs.prepare_run_id }}
+          github-token: ${{ github.token }}
+          repository: amplitude/sdk-publisher
+
+      - name: Download release assets
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release-assets
+          run-id: ${{ inputs.prepare_run_id }}
+          github-token: ${{ github.token }}
+          repository: amplitude/sdk-publisher
+
+      - name: Verify the approved release
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PR: ${{ inputs.release_pr }}
+          PREPARE_RUN_ID: ${{ inputs.prepare_run_id }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          node tooling/scripts/release/github.mjs verify --plan "$RUNNER_TEMP/release-plan/release-plan.json" \
+            --assets "$RUNNER_TEMP/release-assets" --release-pr "$RELEASE_PR" \
+            --prepare-run-id "$PREPARE_RUN_ID" --workflow-sha "$WORKFLOW_SHA"
+
+  publish:
+    needs: verify
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 30
+    environment: amplitude-swift-github-publish
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      - name: Checkout release tooling
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: amplitude/Amplitude-Swift
+          ref: ${{ job.workflow_sha }}
+          path: tooling
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.23.4"
+
+      - name: Download release plan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-plan-558997893-${{ inputs.release_pr }}
+          path: ${{ runner.temp }}/release-plan
+          run-id: ${{ inputs.prepare_run_id }}
+          github-token: ${{ github.token }}
+          repository: amplitude/sdk-publisher
+
+      - name: Download release assets
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release-assets
+          run-id: ${{ inputs.prepare_run_id }}
+          github-token: ${{ github.token }}
+          repository: amplitude/sdk-publisher
+
+      - name: Get a release token
+        id: octo
+        uses: amplitude/actions/octo-sts@a225e85fb977d92a74516d364726e42be4408907 # v0
+        with:
+          domain: octo-sts.ops.amplitude.com
+          scope: amplitude/Amplitude-Swift
+          identity: sdk-publisher-amplitude-swift-publish
+
+      - name: Tag and publish the release
+        env:
+          GH_TOKEN: ${{ steps.octo.outputs.token }}
+          MERGE_SHA: ${{ needs.verify.outputs.merge_sha }}
+        run: |
+          node tooling/scripts/release/github.mjs publish --plan "$RUNNER_TEMP/release-plan/release-plan.json" \
+            --assets "$RUNNER_TEMP/release-assets" --merge-sha "$MERGE_SHA"
