@@ -180,6 +180,7 @@ jobs:
     timeout-minutes: 15
     environment: amplitude-swift-github-prepare
     permissions:
+      contents: read
       id-token: write
     steps:
       - name: Checkout release tooling
@@ -237,6 +238,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       actions: read
+      contents: read
     outputs:
       merge_sha: ${{ steps.verify.outputs.merge_sha }}
     steps:
@@ -290,6 +292,7 @@ jobs:
     environment: amplitude-swift-github-publish
     permissions:
       actions: read
+      contents: read
       id-token: write
     steps:
       - name: Checkout release tooling
