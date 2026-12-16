@@ -1,3 +1,10 @@
+## [1.20.4](https://github.com/amplitude/Amplitude-Swift/compare/v1.20.3...v1.20.4) (2026-12-16)
+
+
+### Bug Fixes
+
+* prevent sensitive data in SDK logs and diagnostics ([#483](https://github.com/amplitude/Amplitude-Swift/issues/483)) ([98f014c](https://github.com/amplitude/Amplitude-Swift/commit/98f014c1c7cfa1f4ce48408151c2432b70f749a6)), closes [#464](https://github.com/amplitude/Amplitude-Swift/issues/464)
+
 ## [1.20.3](https://github.com/amplitude/Amplitude-Swift/compare/v1.20.2...v1.20.3) (2026-12-03)
 
 
