@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { appendFile, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -80,6 +80,14 @@ export async function planRelease({ cwd, sourceSha, workflowSha }) {
     if (!result?.nextRelease) return null;
     const { nextRelease } = result;
     assert(nextRelease.gitTag === `v${nextRelease.version}`, `Unexpected tag ${nextRelease.gitTag}.`);
+    // A merged release PR that was never published leaves its version on main without a tag, so the same version
+    // comes up again. Stop here with the way out instead of failing later in updateSdkVersion.
+    const sdkVersion = /^[ \t]*static let SDK_VERSION = "([^"\r\n]+)"/m.exec(await readFile(join(cwd, files[1]), "utf8"))?.[1];
+    assert(
+      sdkVersion !== nextRelease.version,
+      `${nextRelease.gitTag} is already on main but has no tag. Publish its release PR, or revert its release commit, ` +
+        "then plan again.",
+    );
 
     // Dry-run skips prepare steps, so apply the same ones the old release flow ran.
     const context = { cwd, nextRelease, logger: console };

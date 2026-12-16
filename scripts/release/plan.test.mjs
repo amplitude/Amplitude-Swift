@@ -82,3 +82,14 @@ test("refuses a checkout that is not at the source SHA", async (t) => {
   const { repo, git } = await fixture(t, ["fix: one"]);
   await assert.rejects(planRelease({ cwd: repo, sourceSha: git("rev-parse", "HEAD~1"), workflowSha }), /not at the source SHA/);
 });
+
+test("stops when a merged release was never published", async (t) => {
+  const { repo, git } = await fixture(t, ["fix: one"]);
+  await writeFile(join(repo, "Sources/Amplitude/Constants.swift"), constants("1.0.1"));
+  git("commit", "-q", "-am", "chore(release): 1.0.1");
+  await assert.rejects(
+    planRelease({ cwd: repo, sourceSha: git("rev-parse", "HEAD"), workflowSha }),
+    /v1\.0\.1 is already on main but has no tag/,
+  );
+  assert.equal(git("status", "--porcelain"), "");
+});
