@@ -103,9 +103,10 @@ function pullRequestBody(plan, runId) {
   ];
   const note =
     "> [!IMPORTANT]\n" +
-    "> Merge this PR as the next change on `main`, once its checks pass, and run publish right after. " +
-    "If `main` moves first, do not update this branch: publish checks that the merge has the source SHA as its only " +
-    "parent. Delete the branch, which closes this PR, and run prepare again.";
+    "> Prepare opens this PR as a draft and marks it ready once it has saved the release plan, so never mark it ready " +
+    "by hand. Merge it as the next change on `main`, once its checks pass, and run publish right after. " +
+    "If the prepare run failed, or `main` moves first, do not update this branch: publish checks that the merge has " +
+    "the source SHA as its only parent. Delete the branch, which closes this PR, and run prepare again.";
   return `${note}\n\n${plan.notes.trim()}\n\n| | |\n| --- | --- |\n${rows.map((row) => `| ${row.join(" | ")} |`).join("\n")}\n`;
 }
 
@@ -151,9 +152,27 @@ export async function prepare({ api, draftDir, assetsDir, runId }) {
   await assertSourceTip(api, plan);
   const pr = await api(`${repo}/pulls`, {
     method: "POST",
-    body: { title: title(plan), head: branch, base: "main", body: pullRequestBody(plan, runId) },
+    body: { title: title(plan), head: branch, base: "main", body: pullRequestBody(plan, runId), draft: true },
   });
   return { ...plan, releasePr: pr.number };
+}
+
+// A draft cannot be merged, so a prepare that fails before its last step, which runs this, leaves nothing to merge
+// by mistake. REST cannot undraft a pull request.
+export async function ready({ api, releasePr }) {
+  assert(Number.isSafeInteger(releasePr), "Expected a numeric PR number.");
+  const pr = await api(`${repo}/pulls/${releasePr}`);
+  const { data, errors } = await api("/graphql", {
+    method: "POST",
+    body: {
+      query: "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }",
+      variables: { id: pr.node_id },
+    },
+  });
+  assert(
+    !errors && data?.markPullRequestReadyForReview?.pullRequest?.isDraft === false,
+    `Could not mark pull request #${releasePr} ready for review: ${JSON.stringify(errors)}`,
+  );
 }
 
 export async function verify({ api, plan, releasePr, prepareRunId, runId, workflowSha, assetsDir }) {
@@ -294,6 +313,8 @@ async function main() {
     await mkdir(dirname(resolve(values.out)), { recursive: true });
     await writeFile(values.out, `${JSON.stringify(plan, null, 2)}\n`);
     await writeOutput("release_pr", plan.releasePr);
+  } else if (command === "ready") {
+    await ready({ api, releasePr: id(values["release-pr"]) });
   } else if (command === "verify") {
     const mergeSha = await verify({
       api,
@@ -308,7 +329,7 @@ async function main() {
   } else if (command === "publish") {
     await publish({ api, plan: await readJson(values.plan), mergeSha: values["merge-sha"], assetsDir: values.assets });
   } else {
-    throw new Error("Usage: github.mjs prepare|verify|publish [options]");
+    throw new Error("Usage: github.mjs prepare|ready|verify|publish [options]");
   }
 }
 

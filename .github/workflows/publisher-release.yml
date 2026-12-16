@@ -228,7 +228,7 @@ jobs:
           scope: amplitude/Amplitude-Swift
           identity: sdk-publisher-amplitude-swift-prepare
 
-      - name: Open or reuse the release PR
+      - name: Open the release PR as a draft
         id: pr
         env:
           GH_TOKEN: ${{ steps.octo.outputs.token }}
@@ -243,6 +243,13 @@ jobs:
           path: ${{ runner.temp }}/release-plan/release-plan.json
           if-no-files-found: error
           retention-days: 30
+
+      # Last step: until it runs, the release PR stays a draft, which cannot be merged.
+      - name: Mark the release PR ready for review
+        env:
+          GH_TOKEN: ${{ steps.octo.outputs.token }}
+          RELEASE_PR: ${{ steps.pr.outputs.release_pr }}
+        run: node tooling/scripts/release/github.mjs ready --release-pr "$RELEASE_PR"
 
   verify:
     if: inputs.mode == 'publish'

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { prepare, publish, verify } from "./github.mjs";
+import { prepare, publish, ready, verify } from "./github.mjs";
 
 const SOURCE = "a".repeat(40);
 const TREE = "b".repeat(40);
@@ -90,12 +90,22 @@ function fakeGitHub() {
       state.pulls.filter((pr) => pr.state === "open" && pr.head.ref === decodeURIComponent(head))],
     ["POST", /\/pulls$/, (_, body) => {
       const head = { ref: body.head, sha: state.refs.get(`heads/${body.head}`).sha, repo: { id: 558997893 } };
-      const pr = { number: 512 + state.pulls.length, state: "open", title: body.title, body: body.body, head, base: { ref: body.base, repo: { id: 558997893 } } };
+      const number = 512 + state.pulls.length;
+      const pr = {
+        number, node_id: `PR_${number}`, state: "open", draft: body.draft ?? false, title: body.title, body: body.body, head,
+        base: { ref: body.base, repo: { id: 558997893 } },
+      };
       state.pulls.push(pr);
       return pr;
     }],
     ["PATCH", /\/pulls\/(\d+)$/, ([number], body) => Object.assign(pull(number), body)],
     ["GET", /\/pulls\/(\d+)$/, ([number]) => pull(number)],
+    ["POST", /^\/graphql$/, (_, body) => {
+      const pr = state.pulls.find((item) => item.node_id === body.variables.id);
+      if (state.readyError) return { data: { markPullRequestReadyForReview: null }, errors: [{ message: state.readyError }] };
+      pr.draft = false;
+      return { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } };
+    }],
     ["GET", /\/branches\/main$/, () => ({ name: "main", protected: state.protected })],
     ["GET", /\/commits\/(\w+)\/check-runs\?per_page=100$/, ([sha]) => {
       const checkRuns = state.checks.get(sha) ?? [];
@@ -159,7 +169,8 @@ test("prepare opens a release PR whose commit GitHub builds and signs", async (t
   const [pr] = state.pulls;
   assert.equal(pr.title, "chore(release): 1.20.4");
   assert.equal(pr.base.ref, "main");
-  assert.ok(pr.body.startsWith("> [!IMPORTANT]\n> Merge this PR as the next change on `main`"));
+  assert.equal(pr.draft, true);
+  assert.ok(pr.body.startsWith("> [!IMPORTANT]\n> Prepare opens this PR as a draft"));
   assert.ok(pr.body.includes(`\n\n${draft.notes.trim()}\n\n`));
   for (const text of [SOURCE, WORKFLOW, runLink(9), ...assets.map((asset) => asset.sha256)]) assert.ok(pr.body.includes(text));
 });
@@ -170,6 +181,7 @@ test("prepare refuses a release that already has an open PR", async (t) => {
   await prepare({ api, ...dirs, runId: 1 });
   const writes = state.writes.length;
   const body = state.pulls[0].body;
+  assert.equal(state.pulls[0].draft, true);
   await assert.rejects(prepare({ api, ...dirs, runId: 2 }), /#512 already holds this release/);
   assert.equal(state.writes.length, writes);
   assert.equal(state.pulls[0].body, body);
@@ -196,6 +208,21 @@ test("prepare opens a new PR after the earlier one was closed and its branch del
   const again = await prepare({ api, ...dirs, runId: 2 });
   assert.equal(again.releasePr, 513);
   assert.deepEqual(state.pulls.map((pr) => pr.state), ["closed", "open"]);
+});
+
+test("ready marks the draft release PR ready for review", async (t) => {
+  const { api, state } = fakeGitHub();
+  await prepare({ api, ...(await directories(t)), runId: 1 });
+  await ready({ api, releasePr: 512 });
+  assert.equal(state.pulls[0].draft, false);
+});
+
+test("ready fails when GitHub does not mark the PR ready", async (t) => {
+  const { api, state } = fakeGitHub();
+  await prepare({ api, ...(await directories(t)), runId: 1 });
+  state.readyError = "Resource not accessible by integration";
+  await assert.rejects(ready({ api, releasePr: 512 }), /#512 ready for review: .*Resource not accessible by integration/);
+  assert.equal(state.pulls[0].draft, true);
 });
 
 test("prepare refuses to write when main moved", async (t) => {
