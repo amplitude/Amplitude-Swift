@@ -101,7 +101,12 @@ function pullRequestBody(plan, runId) {
     ["Prepare run", runUrl(runId)],
     ...plan.assets.map(({ name, sha256 }) => [`\`${name}\``, `sha256 \`${sha256}\``]),
   ];
-  return `${plan.notes.trim()}\n\n| | |\n| --- | --- |\n${rows.map((row) => `| ${row.join(" | ")} |`).join("\n")}\n`;
+  const note =
+    "> [!IMPORTANT]\n" +
+    "> Merge this PR as the next change on `main`, once its checks pass, and run publish right after. " +
+    "If `main` moves first, do not update this branch: publish checks that the merge has the source SHA as its only " +
+    "parent. Delete the branch, which closes this PR, and run prepare again.";
+  return `${note}\n\n${plan.notes.trim()}\n\n| | |\n| --- | --- |\n${rows.map((row) => `| ${row.join(" | ")} |`).join("\n")}\n`;
 }
 
 export async function prepare({ api, draftDir, assetsDir, runId }) {

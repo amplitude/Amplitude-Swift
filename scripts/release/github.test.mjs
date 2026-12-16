@@ -159,7 +159,8 @@ test("prepare opens a release PR whose commit GitHub builds and signs", async (t
   const [pr] = state.pulls;
   assert.equal(pr.title, "chore(release): 1.20.4");
   assert.equal(pr.base.ref, "main");
-  assert.ok(pr.body.startsWith(draft.notes.trim()));
+  assert.ok(pr.body.startsWith("> [!IMPORTANT]\n> Merge this PR as the next change on `main`"));
+  assert.ok(pr.body.includes(`\n\n${draft.notes.trim()}\n\n`));
   for (const text of [SOURCE, WORKFLOW, runLink(9), ...assets.map((asset) => asset.sha256)]) assert.ok(pr.body.includes(text));
 });
 
