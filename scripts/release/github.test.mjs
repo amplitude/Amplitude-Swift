@@ -33,13 +33,6 @@ const draft = {
 };
 const plan = { ...draft, releasePr: 512, assets };
 const runLink = (runId) => `https://github.com/amplitude/sdk-publisher/actions/runs/${runId}`;
-// The PR body rows that verify ties to one prepare run.
-const prBody = (runId, zipAssets = assets) =>
-  [
-    draft.notes,
-    `| Prepare run | ${runLink(runId)} |`,
-    ...zipAssets.map(({ name, sha256 }) => `| \`${name}\` | sha256 \`${sha256}\` |`),
-  ].join("\n");
 
 async function directories(t) {
   const root = await mkdtemp(join(tmpdir(), "github-test-"));
@@ -170,25 +163,27 @@ test("prepare opens a release PR whose commit GitHub builds and signs", async (t
   for (const text of [SOURCE, WORKFLOW, runLink(9), ...assets.map((asset) => asset.sha256)]) assert.ok(pr.body.includes(text));
 });
 
-test("prepare reuses the branch and PR on a rerun", async (t) => {
+test("prepare refuses a release that already has an open PR", async (t) => {
   const { api, state } = fakeGitHub();
   const dirs = await directories(t);
   await prepare({ api, ...dirs, runId: 1 });
-  const first = state.writes.length;
-  const again = await prepare({ api, ...dirs, runId: 1 });
-  assert.equal(again.releasePr, 512);
-  assert.equal(state.writes.length, first);
-  assert.equal(state.pulls.length, 1);
+  const writes = state.writes.length;
+  const body = state.pulls[0].body;
+  await assert.rejects(prepare({ api, ...dirs, runId: 2 }), /#512 already holds this release/);
+  assert.equal(state.writes.length, writes);
+  assert.equal(state.pulls[0].body, body);
 });
 
-test("prepare points the PR at the latest run", async (t) => {
+test("prepare reuses a branch left without a PR", async (t) => {
   const { api, state } = fakeGitHub();
   const dirs = await directories(t);
   await prepare({ api, ...dirs, runId: 1 });
-  await prepare({ api, ...dirs, runId: 2 });
-  assert.equal(state.pulls.length, 1);
-  assert.ok(state.pulls[0].body.includes(`| Prepare run | ${runLink(2)} |`));
-  assert.ok(!state.pulls[0].body.includes(runLink(1)));
+  state.pulls.length = 0; // the earlier run created the branch but not the PR
+  const writes = state.writes.length;
+  const again = await prepare({ api, ...dirs, runId: 2 });
+  assert.equal(again.releasePr, 512);
+  assert.deepEqual(state.writes.slice(writes).map(({ method, path }) => `${method} ${path}`), [`POST ${repo}/pulls`]);
+  assert.ok(state.pulls[0].body.includes(runLink(2)));
 });
 
 test("prepare opens a new PR after the earlier one was closed and its branch deleted", async (t) => {
@@ -235,6 +230,7 @@ function mergedRelease() {
     event: "workflow_dispatch",
     head_branch: "main",
     run_attempt: 1,
+    run_started_at: "2026-12-16T10:00:00Z",
     status: "completed",
     conclusion: "success",
     referenced_workflows: [
@@ -257,7 +253,7 @@ function mergedRelease() {
     state: "closed",
     merged: true,
     merge_commit_sha: MERGE,
-    body: prBody(100),
+    created_at: "2026-12-16T10:15:00Z",
     head: { ref: BRANCH, sha: HEAD, repo: { id: 558997893 } },
     base: { ref: "main", repo: { id: 558997893 } },
   });
@@ -292,8 +288,7 @@ test("verify rejects releases that were not approved as planned", async (t) => {
     "first prepare attempt failed": (state) => { state.attempts.get(100).conclusion = "failure"; },
     "prepare run came from another caller": (state) => { state.attempts.get(100).path = ".github/workflows/other.yml"; },
     "prepare run used another workflow revision": (state) => { state.attempts.get(100).referenced_workflows[0].sha = HEAD; },
-    "PR shows a later prepare run": (state) => { state.pulls[0].body = prBody(101); },
-    "PR shows other zips": (state) => { state.pulls[0].body = prBody(100, assets.map(({ name }) => ({ name, sha256: digest("other") }))); },
+    "PR was opened before the prepare run started": (state) => { state.pulls[0].created_at = "2026-12-16T09:59:59Z"; },
     "PR is not merged": (state) => { state.pulls[0].merged = false; },
     "PR came from another branch": (state) => { state.pulls[0].head.ref = "feature"; },
     "main is not protected": (state) => { state.protected = false; },

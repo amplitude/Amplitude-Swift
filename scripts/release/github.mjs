@@ -94,21 +94,14 @@ async function branchHead(api, plan, branch) {
   return commit.sha;
 }
 
-// The rows that tie a release PR to one prepare run and its zips. verify requires them in the merged PR.
-function runRows(plan, runId) {
-  return [
-    ["Prepare run", runUrl(runId)],
-    ...plan.assets.map(({ name, sha256 }) => [`\`${name}\``, `sha256 \`${sha256}\``]),
-  ].map((row) => `| ${row.join(" | ")} |`);
-}
-
 function pullRequestBody(plan, runId) {
   const rows = [
-    `| Source SHA | \`${plan.sourceSha}\` |`,
-    `| Workflow SHA | \`${plan.prepareWorkflowSha}\` |`,
-    ...runRows(plan, runId),
+    ["Source SHA", `\`${plan.sourceSha}\``],
+    ["Workflow SHA", `\`${plan.prepareWorkflowSha}\``],
+    ["Prepare run", runUrl(runId)],
+    ...plan.assets.map(({ name, sha256 }) => [`\`${name}\``, `sha256 \`${sha256}\``]),
   ];
-  return `${plan.notes.trim()}\n\n| | |\n| --- | --- |\n${rows.join("\n")}\n`;
+  return `${plan.notes.trim()}\n\n| | |\n| --- | --- |\n${rows.map((row) => `| ${row.join(" | ")} |`).join("\n")}\n`;
 }
 
 export async function prepare({ api, draftDir, assetsDir, runId }) {
@@ -125,8 +118,15 @@ export async function prepare({ api, draftDir, assetsDir, runId }) {
 
   await assertSourceTip(api, plan);
   const branch = branchName(plan);
-  let head = await branchHead(api, plan, branch);
-  if (!head) {
+  // One prepare run per release PR: the run that opens the PR is the only one whose plan names it, so publish
+  // binds to it through `releasePr`. Closed PRs stay listed under their head branch, so only open ones count.
+  const [open] = await api(`${repo}/pulls?state=open&head=amplitude:${encodeURIComponent(branch)}`);
+  assert(
+    !open,
+    `Pull request #${open?.number} already holds this release from an earlier prepare. Publish with the run that opened it, ` +
+      "or delete the branch, which closes the PR, and run prepare again.",
+  );
+  if (!(await branchHead(api, plan, branch))) {
     const source = await api(`${repo}/git/commits/${sourceSha}`);
     const entries = [];
     for (const path of files) {
@@ -142,24 +142,12 @@ export async function prepare({ api, draftDir, assetsDir, runId }) {
     });
     await assertSourceTip(api, plan);
     await api(`${repo}/git/refs`, { method: "POST", body: { ref: `refs/heads/${branch}`, sha: commit.sha } });
-    head = commit.sha;
   }
-
-  const body = pullRequestBody(plan, runId);
-  // Closed PRs stay listed under their head branch after it is deleted, so only open ones count.
-  const pulls = await api(`${repo}/pulls?state=open&head=amplitude:${encodeURIComponent(branch)}`);
-  assert(pulls.length <= 1, `More than one open pull request uses ${branch}.`);
-  let [pr] = pulls;
-  if (pr) {
-    assert(
-      pr.head.sha === head && pr.base.ref === "main" && pr.base.repo.id === repositoryId,
-      `Pull request #${pr.number} for ${branch} differs. Delete the branch, which closes the PR, and run prepare again.`,
-    );
-    if (pr.body !== body) pr = await api(`${repo}/pulls/${pr.number}`, { method: "PATCH", body: { body } });
-  } else {
-    await assertSourceTip(api, plan);
-    pr = await api(`${repo}/pulls`, { method: "POST", body: { title: title(plan), head: branch, base: "main", body } });
-  }
+  await assertSourceTip(api, plan);
+  const pr = await api(`${repo}/pulls`, {
+    method: "POST",
+    body: { title: title(plan), head: branch, base: "main", body: pullRequestBody(plan, runId) },
+  });
   return { ...plan, releasePr: pr.number };
 }
 
@@ -192,10 +180,10 @@ export async function verify({ api, plan, releasePr, prepareRunId, runId, workfl
       pr.head.ref === branchName(plan) && shaPattern.test(pr.merge_commit_sha),
     `Pull request #${releasePr} is not the merged release PR for ${plan.tag}.`,
   );
-  // A later prepare rewrites the PR body with its own run and zips; publish only what the PR showed.
+  // prepare never reuses an open PR, so the run that opened this one started before it existed.
   assert(
-    runRows(plan, prepareRunId).every((row) => pr.body?.includes(row)),
-    `Pull request #${releasePr} does not show run ${prepareRunId} and its zips. Publish with the run the PR shows.`,
+    Date.parse(pr.created_at) >= Date.parse(prepareRun.run_started_at),
+    `Pull request #${releasePr} was opened before run ${prepareRunId} started, so that run did not open it.`,
   );
   const [main, merge, checks, workflowRuns] = await Promise.all([
     api(`${repo}/branches/main`),
