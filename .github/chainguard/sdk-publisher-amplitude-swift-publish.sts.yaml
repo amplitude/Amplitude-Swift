@@ -1,0 +1,11 @@
+issuer: https://token.actions.githubusercontent.com
+subject: repo:amplitude@2291562/sdk-publisher@1463082312:environment:amplitude-swift-github-publish
+audience: octo-sts.ops.amplitude.com
+claim_pattern:
+  ref: '^refs/heads/main$'
+  workflow_ref: '^amplitude/sdk-publisher/\.github/workflows/amplitude-swift\.yml@refs/heads/main$'
+  job_workflow_ref: '^amplitude/Amplitude-Swift/\.github/workflows/publisher-release\.yml@[0-9a-f]{40}$'
+  event_name: '^workflow_dispatch$'
+  run_attempt: '^1$'
+permissions:
+  contents: write
