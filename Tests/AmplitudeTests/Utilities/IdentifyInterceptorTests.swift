@@ -62,6 +62,30 @@ final class IdentifyInterceptorTests: XCTestCase {
         XCTAssertEqual(interceptor1.getIdentifyBatchInterval(), TimeInterval.milliseconds(identifyBatchIntervalMillis))
     }
 
+    func testDestinationPluginUsesConfiguredIdentifyBatchInterval() {
+        func destinationInterval(_ identifyBatchIntervalMillis: Int) -> TimeInterval? {
+            let amplitude = Amplitude(configuration: Configuration(
+                apiKey: "testApiKey",
+                storageProvider: FakeInMemoryStorage(),
+                identifyStorageProvider: FakeInMemoryStorage(),
+                identifyBatchIntervalMillis: identifyBatchIntervalMillis,
+                offline: NetworkConnectivityCheckerPlugin.Disabled,
+                httpClient: RemoteConfigMockServer()
+            ))
+            return amplitude.plugins(type: AmplitudeDestinationPlugin.self).first?
+                .identifyInterceptor?.getIdentifyBatchInterval()
+        }
+
+        XCTAssertEqual(
+            destinationInterval(Constants.MIN_IDENTIFY_BATCH_INTERVAL_MILLIS * 2),
+            TimeInterval.milliseconds(Constants.MIN_IDENTIFY_BATCH_INTERVAL_MILLIS * 2)
+        )
+        XCTAssertEqual(
+            destinationInterval(Constants.MIN_IDENTIFY_BATCH_INTERVAL_MILLIS - 1),
+            TimeInterval.milliseconds(Constants.MIN_IDENTIFY_BATCH_INTERVAL_MILLIS)
+        )
+    }
+
     func testIsInterceptEvent() {
         XCTAssertFalse(
             interceptor.isInterceptEvent(BaseEvent(userId: "user-1", eventType: "testEvent"))
