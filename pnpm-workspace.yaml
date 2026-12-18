@@ -1,0 +1,6 @@
+minimumReleaseAge: 10080
+trustPolicy: no-downgrade
+
+overrides:
+  # Release planning never publishes to npm.
+  "semantic-release>@semantic-release/npm": "-"

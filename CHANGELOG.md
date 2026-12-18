@@ -1,3 +1,17 @@
+## [1.20.5](https://github.com/amplitude/Amplitude-Swift/compare/v1.20.4...v1.20.5) (2026-12-18)
+
+
+### Bug Fixes
+
+* apply identifyBatchIntervalMillis to identify batching ([#485](https://github.com/amplitude/Amplitude-Swift/issues/485)) ([01a5211](https://github.com/amplitude/Amplitude-Swift/commit/01a52112c95d2440ddb26ef7d6b5c8950159f1ae))
+
+## [1.20.4](https://github.com/amplitude/Amplitude-Swift/compare/v1.20.3...v1.20.4) (2026-12-16)
+
+
+### Bug Fixes
+
+* prevent sensitive data in SDK logs and diagnostics ([#483](https://github.com/amplitude/Amplitude-Swift/issues/483)) ([98f014c](https://github.com/amplitude/Amplitude-Swift/commit/98f014c1c7cfa1f4ce48408151c2432b70f749a6)), closes [#464](https://github.com/amplitude/Amplitude-Swift/issues/464)
+
 ## [1.20.3](https://github.com/amplitude/Amplitude-Swift/compare/v1.20.2...v1.20.3) (2026-12-03)
 
 

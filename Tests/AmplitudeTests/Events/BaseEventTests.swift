@@ -182,7 +182,7 @@ final class BaseEventTests: XCTestCase {
             }
             """
 
-        let event = BaseEvent.fromString(jsonString: eventString)
+        let event = try? BaseEvent.fromString(jsonString: eventString)
         XCTAssertEqual(event?.eventType, "test")
         XCTAssertEqual(event?.userId, "test-user")
         XCTAssertEqual(event?.deviceId, "test-device")
@@ -250,7 +250,7 @@ final class BaseEventTests: XCTestCase {
             }
             """
 
-        let event = BaseEvent.fromString(jsonString: eventString)
+        let event = try? BaseEvent.fromString(jsonString: eventString)
         XCTAssertEqual(event?.eventType, "test")
         XCTAssertEqual(event?.userId, "test-user")
         XCTAssertEqual(event?.deviceId, "test-device")

@@ -6,9 +6,9 @@
 //
 
 #if AMPLITUDE_DISABLE_UIKIT
-import AmplitudeCoreNoUIKit
+@_spi(Internal) import AmplitudeCoreNoUIKit
 #else
-import AmplitudeCore
+@_spi(Internal) import AmplitudeCore
 #endif
 import Foundation
 
@@ -19,7 +19,7 @@ open class BaseEvent: EventOptions, AnalyticsEvent, Codable {
     public var groups: [String: Any]?
     public var groupProperties: [String: Any]?
 
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, LogSafeCodingKey {
         case eventType = "event_type"
         case eventProperties = "event_properties"
         case userProperties = "user_properties"
@@ -252,32 +252,19 @@ open class BaseEvent: EventOptions, AnalyticsEvent, Codable {
 }
 
 extension BaseEvent {
-    func toString() -> String {
-        var returnString = ""
-        do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = .sortedKeys
-            let json = try encoder.encode(self)
-            if let printed = String(data: json, encoding: .utf8) {
-                returnString = printed
-            }
-        } catch {
-            returnString = error.localizedDescription
-        }
-        return returnString
+    func encodedJSONString() throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        // JSONEncoder produces UTF-8.
+        // swiftlint:disable:next optional_data_string_conversion
+        return String(decoding: try encoder.encode(self), as: UTF8.self)
     }
-}
 
-extension BaseEvent {
     static func fromArrayString<T: BaseEvent>(jsonString: String) -> [T]? {
-        let jsonData = jsonString.data(using: .utf8)!
-        let decoder = JSONDecoder()
-        return try? decoder.decode([T].self, from: jsonData)
+        try? JSONDecoder().decode([T].self, from: Data(jsonString.utf8))
     }
 
-    static func fromString<T: BaseEvent>(jsonString: String) -> T? {
-        let jsonData = jsonString.data(using: .utf8)!
-        let decoder = JSONDecoder()
-        return try? decoder.decode(T.self, from: jsonData)
+    static func fromString(jsonString: String) throws -> Self {
+        try JSONDecoder().decode(Self.self, from: Data(jsonString.utf8))
     }
 }

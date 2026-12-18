@@ -5,7 +5,6 @@ on:
   push:
     branches:
       - main
-  workflow_call:
 
 jobs:
   unit-test:
@@ -181,3 +180,23 @@ jobs:
           name: xcodebuild-logs-objc-example-${{ matrix.os }}
           path: ${{ runner.temp }}/xcodebuild-logs
           if-no-files-found: ignore
+  # The check to require on main: its name stays the same when the matrices change.
+  unit-test-result:
+    name: Unit Test Result
+    needs: [unit-test, objc-example-test]
+    # Runs even when a test job fails, because a skipped required check counts as passing.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every test job to succeed
+        env:
+          UNIT_TEST: ${{ needs.unit-test.result }}
+          OBJC_EXAMPLE_TEST: ${{ needs.objc-example-test.result }}
+        run: |
+          echo "unit-test: $UNIT_TEST, objc-example-test: $OBJC_EXAMPLE_TEST"
+          if [[ "$UNIT_TEST" != success || "$OBJC_EXAMPLE_TEST" != success ]]; then
+            echo "::error::Every unit test and Objective-C example test job must succeed."
+            exit 1
+          fi

@@ -7,7 +7,7 @@
 
 public class AmplitudeDestinationPlugin: DestinationPlugin {
     private(set) var pipeline: EventPipeline?
-    private var identifyInterceptor: IdentifyInterceptor?
+    private(set) var identifyInterceptor: IdentifyInterceptor?
 
     internal func enqueue(event: BaseEvent?) {
         if let event {
@@ -53,7 +53,8 @@ public class AmplitudeDestinationPlugin: DestinationPlugin {
         self.pipeline = pipeline
         identifyInterceptor = IdentifyInterceptor(
             pipeline: pipeline,
-            queue: amplitude.trackingQueue
+            queue: amplitude.trackingQueue,
+            identifyBatchIntervalMillis: amplitude.configuration.identifyBatchIntervalMillis
         )
 
         add(plugin: IdentityEventSender())
