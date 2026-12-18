@@ -20,7 +20,6 @@ async function updateSdkVersion(_config, { cwd, nextRelease: { version } }) {
 }
 
 module.exports = {
-  "branches": ["main", "1.1.x"],
   "plugins": [
     ["@semantic-release/commit-analyzer", {
       "preset": "angular",
@@ -34,17 +33,6 @@ module.exports = {
     ["@semantic-release/changelog", {
       "changelogFile": "CHANGELOG.md"
     }],
-    [
-      "@semantic-release/github", {
-        "assets": [
-          { "path": ".build/artifacts/AmplitudeSwift.xcframework.zip" },
-          { "path": ".build/artifacts/AmplitudeSwiftNoUIKit.xcframework.zip" },
-        ]
-    }],
     { prepare: updateSdkVersion },
-    ["@semantic-release/git", {
-      "assets": ["Sources/Amplitude/Constants.swift", "CHANGELOG.md"],
-      "message": "chore(release): ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}"
-    }],
   ],
 }
