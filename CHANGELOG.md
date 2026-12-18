@@ -1,3 +1,10 @@
+## [1.20.5](https://github.com/amplitude/Amplitude-Swift/compare/v1.20.4...v1.20.5) (2026-12-18)
+
+
+### Bug Fixes
+
+* apply identifyBatchIntervalMillis to identify batching ([#485](https://github.com/amplitude/Amplitude-Swift/issues/485)) ([01a5211](https://github.com/amplitude/Amplitude-Swift/commit/01a52112c95d2440ddb26ef7d6b5c8950159f1ae))
+
 ## [1.20.4](https://github.com/amplitude/Amplitude-Swift/compare/v1.20.3...v1.20.4) (2026-12-16)
 
 
