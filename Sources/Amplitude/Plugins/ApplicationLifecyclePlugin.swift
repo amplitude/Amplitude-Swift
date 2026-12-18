@@ -40,7 +40,6 @@ internal final class ApplicationLifecyclePlugin: UtilityPlugin, ApplicationLifec
     }
 
     func applicationWillEnterForeground(timestamp: Int64, fromBackground: Bool) {
-        // Update foreground state immediately, before a subsequent track() snapshots it.
         amplitude?.onEnterForeground(timestamp: timestamp)
         utils?.trackAppOpenedEvent(fromBackground: fromBackground)
     }

@@ -567,6 +567,90 @@ final class AmplitudeIOSTests: XCTestCase {
         }
     }
 
+    func testIdentifyRightAfterActiveInitShouldNotExtendExpiredSession() throws {
+        final class AppBuildAndUserIdGatingStorage: FakeInMemoryStorage {
+            let appBuildReadMayFinish = DispatchSemaphore(value: 0)
+            let userIdWriteHoldsIdentityLock = DispatchSemaphore(value: 0)
+            let userIdWriteMayFinish = DispatchSemaphore(value: 0)
+
+            override func read<T>(key: StorageKey) -> T? {
+                if key == .APP_BUILD {
+                    _ = appBuildReadMayFinish.wait(timeout: .now() + 10)
+                }
+                return super.read(key: key)
+            }
+
+            override func write(key: StorageKey, value: Any?) throws {
+                if key == .USER_ID {
+                    userIdWriteHoldsIdentityLock.signal()
+                    _ = userIdWriteMayFinish.wait(timeout: .now() + 10)
+                }
+                try super.write(key: key, value: value)
+            }
+        }
+
+        final class FirstIdentityChangePausingPlugin: UniversalPlugin {
+            let pausedIdentityChange = DispatchSemaphore(value: 0)
+            let resumeIdentityChange = DispatchSemaphore(value: 0)
+            private let lock = NSLock()
+            private var hasPaused = false
+
+            func onIdentityChanged(_ identity: AnalyticsIdentity) {
+                let isFirstIdentityChange = lock.withLock {
+                    defer { hasPaused = true }
+                    return !hasPaused
+                }
+                guard isFirstIdentityChange else { return }
+                pausedIdentityChange.signal()
+                _ = resumeIdentityChange.wait(timeout: .now() + 10)
+            }
+        }
+
+        IOSVendorSystem.overrideApplicationState(.active)
+        continueAfterFailure = false
+        let info = Bundle.main.infoDictionary
+        for attempt in 0..<5 {
+            let storage = AppBuildAndUserIdGatingStorage()
+            storageMem = storage
+            interceptStorageMem = FakeInMemoryStorage()
+            try storageMem.write(key: StorageKey.APP_BUILD, value: info?["CFBundleVersion"] as? String)
+            try storageMem.write(key: StorageKey.APP_VERSION, value: info?["CFBundleShortVersionString"] as? String)
+            try storageMem.write(key: StorageKey.PREVIOUS_SESSION_ID, value: Int64(1))
+            try storageMem.write(key: StorageKey.LAST_EVENT_TIME, value: Int64(1))
+
+            let amplitude = Amplitude(configuration: lifecycleConfiguration())
+            let identifyPause = FirstIdentityChangePausingPlugin()
+            amplitude.add(plugin: identifyPause)
+            let callers = DispatchGroup()
+            DispatchQueue.global().async(group: callers) {
+                amplitude.identify(userProperties: ["plan": "pro"])
+            }
+            XCTAssertEqual(identifyPause.pausedIdentityChange.wait(timeout: .now() + 10), .success)
+            DispatchQueue.global().async(group: callers) {
+                amplitude.setUserId(userId: "user")
+            }
+            XCTAssertEqual(storage.userIdWriteHoldsIdentityLock.wait(timeout: .now() + 10), .success)
+            identifyPause.resumeIdentityChange.signal()
+            Thread.sleep(forTimeInterval: 0.01)
+            storage.appBuildReadMayFinish.signal()
+            Thread.sleep(forTimeInterval: 0.01)
+            storage.userIdWriteMayFinish.signal()
+            callers.wait()
+            amplitude.waitForTrackingQueue()
+            amplitude.waitForTrackingQueue()
+
+            let queuedAndInterceptedEvents = (storageMem.events() + interceptStorageMem.events())
+                .filter { $0.eventType != Constants.AMP_SESSION_END_EVENT }
+            XCTAssertGreaterThan(amplitude.sessionId, 1, "attempt \(attempt)")
+            XCTAssertEqual(Set(queuedAndInterceptedEvents.map(\.eventType)), [Constants.AMP_SESSION_START_EVENT,
+                                                                              Constants.AMP_APPLICATION_OPENED_EVENT,
+                                                                              Constants.IDENTIFY_EVENT])
+            for event in queuedAndInterceptedEvents {
+                XCTAssertEqual(event.sessionId, amplitude.sessionId, "attempt \(attempt): \(event.eventType)")
+            }
+        }
+    }
+
     func testSetIdentityForAutoCapturedEvents() throws {
         let configuration = Configuration(
             apiKey: "api-key",
