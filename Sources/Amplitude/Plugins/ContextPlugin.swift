@@ -62,6 +62,19 @@ class ContextPlugin: BeforePlugin {
             staticContext["language"] = Locale.preferredLanguages[0]
         }
 
+        if Locale.preferredLanguages.count > 0 {
+            staticContext["country"] = Locale.current.regionCode
+        }
+
+        return staticContext
+    }
+
+    // Core Telephony can block. Resolve the carrier on the serial tracking queue
+    // only when an event needs it.
+    var carrierProvider = ContextPlugin.readCarrier
+    private lazy var carrier = carrierProvider()
+
+    private static func readCarrier() -> String {
         var carrier = "Unknown"
         #if os(iOS) && !targetEnvironment(simulator)
         let networkInfo = CTTelephonyNetworkInfo()
@@ -73,13 +86,7 @@ class ContextPlugin: BeforePlugin {
             }
         }
         #endif
-        staticContext["carrier"] = carrier
-
-        if Locale.preferredLanguages.count > 0 {
-            staticContext["country"] = Locale.current.regionCode
-        }
-
-        return staticContext
+        return carrier
     }
 
     internal func mergeContext(event: BaseEvent, context: [String: Any]) {
@@ -117,7 +124,7 @@ class ContextPlugin: BeforePlugin {
             event.deviceModel = context["device_model"] as? String
         }
         if trackingOptions?.shouldTrackCarrier() ?? false {
-            event.carrier = context["carrier"] as? String
+            event.carrier = carrier
         }
         if trackingOptions?.shouldTrackIpAddress() ?? false {
             if event.ip == nil  {

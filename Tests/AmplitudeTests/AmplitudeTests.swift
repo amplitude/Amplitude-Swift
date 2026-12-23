@@ -76,6 +76,34 @@ final class AmplitudeTests: XCTestCase {
         XCTAssertEqual(storage.haveBeenCalledWith.last, "write(key: \(StorageKey.DEVICE_ID.rawValue), \(deviceIdUuid))")
     }
 
+    func testCarrierLookupRunsOnceOnTrackingQueueWhenEnabled() {
+        configurationWithFakeMemoryStorage.trackingOptions = TrackingOptions().disableTrackCarrier()
+        let amplitude = Amplitude(configuration: configurationWithFakeMemoryStorage)
+        let output = OutputReaderPlugin()
+        amplitude.add(plugin: output)
+        XCTAssertNil(amplitude.contextPlugin.staticContext["carrier"])
+
+        var lookups = 0
+        amplitude.contextPlugin.carrierProvider = { [queue = amplitude.trackingQueue] in
+            dispatchPrecondition(condition: .onQueue(queue))
+            lookups += 1
+            return "Test Carrier"
+        }
+
+        amplitude.track(eventType: "disabled")
+        amplitude.waitForTrackingQueue()
+        XCTAssertEqual(output.lastEvent?.eventType, "disabled")
+        XCTAssertNil(output.lastEvent?.carrier)
+        XCTAssertEqual(lookups, 0)
+
+        amplitude.configuration.trackingOptions = TrackingOptions()
+        amplitude.track(eventType: "first")
+        amplitude.track(eventType: "second")
+        amplitude.waitForTrackingQueue()
+        XCTAssertEqual(output.lastEvent?.carrier, "Test Carrier")
+        XCTAssertEqual(lookups, 1)
+    }
+
     func testContext() {
         let amplitude = Amplitude(configuration: configuration)
 
