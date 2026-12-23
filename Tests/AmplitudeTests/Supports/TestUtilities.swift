@@ -391,12 +391,10 @@ final class MockPathCreation: PathCreationProtocol {
     }
 }
 
-class SessionsWithDelayedEventStartProcessing: Sessions {
-    override func processEvent(event: BaseEvent, inForeground: Bool) -> [BaseEvent] {
-        if event.eventType == Constants.AMP_SESSION_START_EVENT {
-            sleep(3)
-        }
-        return super.processEvent(event: event, inForeground: inForeground)
+class SessionsWithDelayedEnterForeground: Sessions {
+    override func enterForeground(timestamp: Int64) -> [BaseEvent] {
+        sleep(3)
+        return super.enterForeground(timestamp: timestamp)
     }
 }
 
