@@ -11,6 +11,36 @@ import XCTest
 
 // swiftlint:disable force_cast
 final class BaseEventTests: XCTestCase {
+
+    func testQueuedEventRoundTripRetainsNestedNullsAndOmissions() throws {
+        let original = """
+            {
+                "event_type": "Fixture",
+                "event_properties": {
+                    "object": {"explicit": null},
+                    "array": [null, {"explicit": null}, [false, null]]
+                }
+            }
+            """
+
+        let event = try BaseEvent.fromString(jsonString: original)
+        let encoded = try event.encodedJSONString()
+        let upload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(encoded.utf8)) as? [String: Any])
+        let properties = try XCTUnwrap(upload["event_properties"] as? [String: Any])
+        let object = try XCTUnwrap(properties["object"] as? [String: Any])
+        let array = try XCTUnwrap(properties["array"] as? [Any])
+
+        XCTAssertTrue(object["explicit"] is NSNull)
+        XCTAssertNil(object["omitted"])
+        XCTAssertEqual(array.count, 3)
+        XCTAssertTrue(array.first is NSNull)
+        let nestedObject = try XCTUnwrap(array.dropFirst().first as? [String: Any])
+        XCTAssertTrue(nestedObject["explicit"] is NSNull)
+        XCTAssertNil(nestedObject["omitted"])
+        let nestedArray = try XCTUnwrap(array.last as? [Any])
+        XCTAssertEqual(nestedArray.first as? Bool, false)
+        XCTAssertTrue(nestedArray.last is NSNull)
+    }
     func testToString() {
         let eventProperties: [String: Any] = [
             "integer": 1,
