@@ -183,7 +183,10 @@ public class Amplitude {
         // is already active -- are stamped with it. An explicitly configured id
         // wins over the persisted one; both are written back so they persist like
         // any other identity update.
-        var initialIdentity = Identity(userId: storage.read(key: .USER_ID),
+        if !configuration.restoreUserId {
+            try? storage.write(key: .USER_ID, value: nil as String?)
+        }
+        var initialIdentity = Identity(userId: configuration.restoreUserId ? storage.read(key: .USER_ID) : nil,
                                        deviceId: storage.read(key: .DEVICE_ID),
                                        userProperties: [:])
         if let configuredUserId = configuration.userId, configuredUserId != initialIdentity.userId {

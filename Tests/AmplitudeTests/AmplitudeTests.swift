@@ -352,6 +352,45 @@ final class AmplitudeTests: XCTestCase {
         XCTAssertEqual(amplitude.getDeviceId(), "persisted-device")
     }
 
+    func testRestorationDisabledKeepsDeviceAndQueuedEvents() throws {
+        try storageMem.write(key: .USER_ID, value: "saved-user")
+        try storageMem.write(key: .DEVICE_ID, value: "saved-device")
+        try storageMem.write(key: .EVENTS, value: BaseEvent(userId: "saved-user", eventType: "previous-event"))
+        let configuration = Configuration(
+            apiKey: "test-api-key", instanceName: #function,
+            storageProvider: storageMem, identifyStorageProvider: interceptStorageMem,
+            autocapture: [], httpClient: RemoteConfigMockServer()
+        )
+        configuration.restoreUserId = false
+
+        let amplitude = Amplitude(configuration: configuration)
+        amplitude.track(eventType: "new-event")
+        amplitude.waitForTrackingQueue()
+
+        XCTAssertNil(amplitude.getUserId())
+        XCTAssertNil(storageMem.read(key: .USER_ID) as String?)
+        XCTAssertEqual(amplitude.getDeviceId(), "saved-device")
+        let events = storageMem.events()
+        XCTAssertEqual(events.map(\.eventType), ["previous-event", "new-event"])
+        XCTAssertEqual(events.first?.userId, "saved-user")
+        XCTAssertNil(events.last?.userId)
+    }
+
+    func testConfiguredUserWinsWithRestorationDisabled() throws {
+        try storageMem.write(key: .USER_ID, value: "saved-user")
+        let configuration = Configuration(
+            apiKey: "test-api-key", instanceName: #function,
+            storageProvider: storageMem, identifyStorageProvider: interceptStorageMem,
+            autocapture: [], userId: "configured-user", httpClient: RemoteConfigMockServer()
+        )
+        configuration.restoreUserId = false
+
+        let amplitude = Amplitude(configuration: configuration)
+
+        XCTAssertEqual(amplitude.getUserId(), "configured-user")
+        XCTAssertEqual(storageMem.read(key: .USER_ID), "configured-user")
+    }
+
     func testConfiguredIdentityIsOnTheFirstEvent() {
         let configuration = Configuration(
             apiKey: "test-api-key",
