@@ -352,6 +352,56 @@ final class AmplitudeTests: XCTestCase {
         XCTAssertEqual(amplitude.getDeviceId(), "persisted-device")
     }
 
+#if (os(iOS) || os(tvOS) || os(visionOS) || targetEnvironment(macCatalyst)) && !AMPLITUDE_DISABLE_UIKIT
+    func testInitialActivationKeepsObservedIdentityAndOpeningProperties() {
+        final class TestVendor: VendorSystem {}
+
+        let previousVendor = VendorSystem.current
+        VendorSystem.current = TestVendor()
+        defer { VendorSystem.current = previousVendor }
+
+        let configuration = Configuration(
+            apiKey: "test-api-key", instanceName: #function,
+            storageProvider: storageMem, identifyStorageProvider: interceptStorageMem,
+            autocapture: [.sessions, .appLifecycles], enableAutoCaptureRemoteConfig: false,
+            httpClient: RemoteConfigMockServer()
+        )
+        var openingProperties: [String: Any] = [:]
+        configuration.applicationOpenedProperties = { openingProperties }
+        let amplitude = Amplitude(configuration: configuration)
+        let collector = EventCollectorPlugin()
+        amplitude.add(plugin: collector)
+
+        amplitude.trackingQueue.suspend()
+        amplitude.appLifecycle.becomeActive(launch: true)
+        amplitude.setUserId(userId: "resolved-user")
+        openingProperties = ["IsAuthenticated": true]
+        amplitude.trackingQueue.resume()
+        // The activation callback enqueues tracking work onto the same queue.
+        amplitude.waitForTrackingQueue()
+        amplitude.waitForTrackingQueue()
+
+        let first = collector.events
+        XCTAssertTrue(first.contains { $0.eventType == Constants.AMP_SESSION_START_EVENT })
+        XCTAssertTrue(first.contains { $0.eventType == Constants.AMP_APPLICATION_INSTALLED_EVENT })
+        XCTAssertTrue(first.allSatisfy { $0.userId == nil })
+        let initialOpening = first.first { $0.eventType == Constants.AMP_APPLICATION_OPENED_EVENT }
+        XCTAssertNotNil(initialOpening)
+        XCTAssertNil(initialOpening?.eventProperties?["IsAuthenticated"])
+
+        amplitude.appLifecycle.enterBackground()
+        amplitude.appLifecycle.enterForeground(fromBackground: true)
+        amplitude.waitForTrackingQueue()
+
+        let openings = collector.events.filter { $0.eventType == Constants.AMP_APPLICATION_OPENED_EVENT }
+        XCTAssertEqual(openings.count, 2)
+        XCTAssertEqual(openings.last?.userId, "resolved-user")
+        XCTAssertEqual(openings.last?.eventProperties?["IsAuthenticated"] as? Bool, true)
+        XCTAssertEqual(openings.last?.eventProperties?[Constants.AMP_APP_FROM_BACKGROUND_PROPERTY] as? Bool, true)
+    }
+
+#endif
+
     func testConfiguredIdentityIsOnTheFirstEvent() {
         let configuration = Configuration(
             apiKey: "test-api-key",
