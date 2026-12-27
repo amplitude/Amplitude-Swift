@@ -124,6 +124,7 @@ public class Configuration {
     var optOutChanged: ((Bool) -> Void)?
     public let enableAutoCaptureRemoteConfig: Bool
     public var interactionsOptions: InteractionsOptions
+    /// Set before constructing Amplitude. When false, the SDK skips standalone and inline diagnostics.
     public var enableDiagnostics: Bool
 
     /// Controls request body compression **only** when a custom `serverUrl` is configured.
@@ -237,7 +238,7 @@ public class Configuration {
         self.flushIntervalMillis = flushIntervalMillis
         self.instanceName = normalizedInstanceName
         self.optOut = optOut
-        self.diagonostics = Diagnostics()
+        self.diagonostics = Diagnostics(enabled: enableDiagnostics)
         self.logLevel = logLevel
         self.loggerProvider = loggerProvider
         self.serverZone = serverZone

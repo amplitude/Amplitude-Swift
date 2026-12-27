@@ -174,6 +174,57 @@ final class ConfigurationTests: XCTestCase {
         XCTAssertTrue(amplitude.identifyStorage as? FakeInMemoryStorage === identifies)
     }
 
+    func testLocalDisablementPreventsDiagnosticsEvenWhenRemoteConfigEnablesThem() async throws {
+        let fetchedConfig = expectation(description: "remote diagnostics configuration fetched")
+        fetchedConfig.assertForOverFulfill = false
+        let analyticsUpload = expectation(description: "analytics event uploaded without inline diagnostics")
+        let diagnosticsUpload = expectation(description: "standalone diagnostics upload")
+        diagnosticsUpload.isInverted = true
+        let transport = ClosureHttpClient { request in
+            let url = try XCTUnwrap(request.url)
+            let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            switch url.path {
+            case "/config/diagnostics-disabled":
+                fetchedConfig.fulfill()
+                let config = #"{"configs":{"diagnostics":{"iosSDK":{"enabled":true,"sampleRate":1}}}}"#
+                return (Data(config.utf8), response)
+            case "/2/httpapi":
+                let data = try XCTUnwrap(request.httpBody?.gunzipped())
+                let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                XCTAssertNil(payload["request_metadata"])
+                analyticsUpload.fulfill()
+            case "/v1/capture":
+                diagnosticsUpload.fulfill()
+            default:
+                XCTFail("Unexpected request: \(url)")
+            }
+            return (Data(#"{"code":200}"#.utf8), response)
+        }
+        let configuration = Configuration(
+            apiKey: "diagnostics-disabled", instanceName: UUID().uuidString,
+            autocapture: [], httpClient: transport)
+        configuration.enableDiagnostics = false
+        let amplitude = Amplitude(configuration: configuration)
+        amplitude.amplitudeContext.remoteConfigClient.updateConfigs()
+        await fulfillment(of: [fetchedConfig], timeout: 5)
+
+        configuration.diagonostics.addErrorLog("fixture storage error")
+        amplitude.track(eventType: "fixture-event").flush()
+        await fulfillment(of: [analyticsUpload], timeout: 5)
+
+        let diagnostics = amplitude.amplitudeContext.diagnosticsClient
+        let flushTask = Task {
+            while !Task.isCancelled {
+                await diagnostics.increment(name: "fixture", size: 1)
+                await diagnostics.flush()
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+        defer { flushTask.cancel() }
+        await fulfillment(of: [diagnosticsUpload], timeout: 0.5)
+        XCTAssertNil(configuration.diagonostics.extractDiagnosticsToString())
+    }
+
     func testZoneSetBeforeStartupRoutesAnalyticsAndCoreRequestsToEU() async throws {
         let fetched = expectation(description: "EU remote configuration")
         let analyticsUpload = expectation(description: "EU Analytics upload")
