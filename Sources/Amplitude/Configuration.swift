@@ -54,6 +54,10 @@ public class Configuration {
     /// Takes precedence over a previously persisted user id.
     public var userId: String?
 
+    /// Whether to restore a saved user ID when no user ID is configured.
+    /// Disabling restoration clears the saved user ID and retains the existing device ID and event queue.
+    public var restoreUserId = true
+
     /// Device id to identify events with, applied before any autocaptured event is
     /// generated. See ``userId`` for why this is preferable to `setDeviceId` after
     /// `init`. When nil, the SDK reuses the persisted device id, falling back to
