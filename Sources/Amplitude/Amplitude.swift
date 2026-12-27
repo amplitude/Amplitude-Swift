@@ -144,13 +144,20 @@ public class Amplitude {
                                                     instanceName: instanceName,
                                                     logger: logger,
                                                     httpClient: httpClient)
-        let diagnosticsClient = DiagnosticsClient(apiKey: apiKey,
+        let diagnosticsEnabled = configuration.enableDiagnostics
+        configuration.diagonostics.setEnabled(diagnosticsEnabled)
+        let diagnosticsClient: any CoreDiagnostics
+        if diagnosticsEnabled {
+            diagnosticsClient = DiagnosticsClient(apiKey: apiKey,
                                                   serverZone: serverZone,
                                                   instanceName: instanceName,
                                                   logger: logger,
-                                                  enabled: configuration.enableDiagnostics,
+                                                  enabled: true,
                                                   remoteConfigClient: remoteConfigClient,
                                                   httpClient: httpClient ?? URLSessionHttpClient())
+        } else {
+            diagnosticsClient = DisabledDiagnosticsClient()
+        }
         amplitudeContext = AmplitudeContext(apiKey: apiKey,
                                             instanceName: instanceName,
                                             serverZone: serverZone,
@@ -683,4 +690,17 @@ extension Amplitude: AnalyticsClient {
             configuration.optOut = newValue
         }
     }
+}
+
+@available(iOS 13.0, macOS 10.15, watchOS 6.0, tvOS 13.0, *)
+private actor DisabledDiagnosticsClient: CoreDiagnostics {
+    var didLastRunCrash: Bool { false }
+    func setTag(name: String, value: String) async {}
+    func setTags(_ tags: [String: String]) async {}
+    func getTag(name: String) async -> String? { nil }
+    func getTags() async -> [String: String] { [:] }
+    func increment(name: String, size: Int) async {}
+    func recordHistogram(name: String, value: Double) async {}
+    func recordEvent(name: String, properties: [String: any Sendable]?) async {}
+    func flush() async {}
 }

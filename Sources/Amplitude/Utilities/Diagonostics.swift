@@ -19,6 +19,24 @@ public class Diagnostics {
     private var errorLogs = NSMutableOrderedSet(capacity: 10)
 
     private let lock = NSLock()
+    private var enabled: Bool
+
+    init() {
+        enabled = true
+    }
+
+    init(enabled: Bool) {
+        self.enabled = enabled
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        lock.withLock {
+            self.enabled = enabled
+            if !enabled {
+                errorLogs.removeAllObjects()
+            }
+        }
+    }
 
     func addMalformedEvent(_ error: Error) {
         // Malformed JSON may still contain complete identifiers and event properties.
@@ -29,6 +47,7 @@ public class Diagnostics {
         lock.lock()
         defer { lock.unlock() }
 
+        guard enabled else { return }
         errorLogs.add(log)
 
         // trim to MAX_ERROR_LOGS elements

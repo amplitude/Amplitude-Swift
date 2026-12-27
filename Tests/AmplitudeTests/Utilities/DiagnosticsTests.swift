@@ -11,6 +11,15 @@ import XCTest
 
 final class DiagnosticsTests: XCTestCase {
 
+    func testDisabledDiagnosticsDiscardMalformedEventsAndErrorLogs() {
+        let configuration = Configuration(apiKey: "fixture", enableDiagnostics: false)
+        configuration.diagonostics.addErrorLog("fixture storage error")
+        configuration.diagonostics.addMalformedEvent(
+            DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "fixture event")))
+
+        XCTAssertNil(configuration.diagonostics.extractDiagnosticsToString())
+    }
+
     func testAddMalformedEvent() {
         let diagnostics = Diagnostics()
         diagnostics.addMalformedEvent(DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "private-event")))
