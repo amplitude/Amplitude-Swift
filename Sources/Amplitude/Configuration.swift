@@ -54,6 +54,9 @@ public class Configuration {
     /// Takes precedence over a previously persisted user id.
     public var userId: String?
 
+    /// Plugins to install before the SDK starts observing app lifecycle events.
+    public var initialPlugins: [any UniversalPlugin] = []
+
     /// Device id to identify events with, applied before any autocaptured event is
     /// generated. See ``userId`` for why this is preferable to `setDeviceId` after
     /// `init`. When nil, the SDK reuses the persisted device id, falling back to

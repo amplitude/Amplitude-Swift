@@ -352,6 +352,50 @@ final class AmplitudeTests: XCTestCase {
         XCTAssertEqual(amplitude.getDeviceId(), "persisted-device")
     }
 
+    func testInitialPluginIsInstalledBeforeLifecycleObservation() {
+        final class StartupLifecycle: ApplicationLifecycle {
+            private(set) var pluginWasInstalled = false
+            var hasPlugin: () -> Bool = { false }
+
+            override func startObserving() {
+                pluginWasInstalled = hasPlugin()
+            }
+        }
+
+        final class StartupVendor: VendorSystem {
+            let lifecycle = StartupLifecycle()
+
+            override func makeApplicationLifecycle() -> ApplicationLifecycle { lifecycle }
+        }
+
+        final class StartupPlugin: UtilityPlugin {
+            private(set) var didSetup = false
+
+            override func setup(amplitude: Amplitude) {
+                super.setup(amplitude: amplitude)
+                didSetup = true
+            }
+        }
+
+        let previousVendor = VendorSystem.current
+        let vendor = StartupVendor()
+        VendorSystem.current = vendor
+        defer { VendorSystem.current = previousVendor }
+
+        let plugin = StartupPlugin()
+        vendor.lifecycle.hasPlugin = { plugin.didSetup }
+        let configuration = Configuration(
+            apiKey: "test-api-key", instanceName: #function,
+            storageProvider: storageMem, identifyStorageProvider: interceptStorageMem,
+            autocapture: [], httpClient: RemoteConfigMockServer()
+        )
+        configuration.initialPlugins = [plugin]
+
+        let amplitude = Amplitude(configuration: configuration)
+        XCTAssertTrue(vendor.lifecycle.pluginWasInstalled)
+        XCTAssertTrue(amplitude.plugins(type: StartupPlugin.self).first === plugin)
+    }
+
     func testConfiguredIdentityIsOnTheFirstEvent() {
         let configuration = Configuration(
             apiKey: "test-api-key",
