@@ -203,6 +203,9 @@ public class Amplitude {
            VendorSystem.current.networkConnectivityCheckingEnabled {
             _ = add(plugin: NetworkConnectivityCheckerPlugin())
         }
+        for plugin in configuration.initialPlugins {
+            _ = add(plugin: plugin)
+        }
         _ = add(plugin: ApplicationLifecyclePlugin())
         _ = add(plugin: contextPlugin)
         _ = add(plugin: AnalyticsConnectorPlugin())
