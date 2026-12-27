@@ -23,25 +23,39 @@ internal final class ApplicationLifecyclePlugin: UtilityPlugin, ApplicationLifec
     }
 
     func applicationDidFinishLaunching() {
-        amplitude?.trackingQueue.async { [self] in
-            utils?.trackAppUpdatedInstalledEvent()
+        guard let amplitude else { return }
+        let identity = amplitude.identity
+        amplitude.trackingQueue.async { [self] in
+            utils?.trackAppUpdatedInstalledEvent(observedIdentity: identity)
         }
     }
 
     func applicationDidBecomeActive(launch: Bool) {
-        // Startup historically defers generation, identity capture, and the session timestamp.
-        amplitude?.trackingQueue.async { [self] in
+        guard let amplitude else { return }
+        let identity = amplitude.identity
+        let properties = openedProperties(amplitude)
+        // Keep the existing startup session timestamp and queue ordering.
+        amplitude.trackingQueue.async { [self, weak amplitude] in
             if launch {
-                utils?.trackAppUpdatedInstalledEvent()
+                utils?.trackAppUpdatedInstalledEvent(observedIdentity: identity)
             }
-            amplitude?.onEnterForeground(timestamp: Int64(Date().timeIntervalSince1970 * 1000))
-            utils?.trackAppOpenedEvent()
+            amplitude?.onEnterForeground(timestamp: Int64(Date().timeIntervalSince1970 * 1000),
+                                         observedIdentity: identity)
+            utils?.trackAppOpenedEvent(observedIdentity: identity, properties: properties)
         }
     }
 
     func applicationWillEnterForeground(timestamp: Int64, fromBackground: Bool) {
-        amplitude?.onEnterForeground(timestamp: timestamp)
-        utils?.trackAppOpenedEvent(fromBackground: fromBackground)
+        guard let amplitude else { return }
+        let identity = amplitude.identity
+        let properties = openedProperties(amplitude)
+        amplitude.onEnterForeground(timestamp: timestamp, observedIdentity: identity)
+        utils?.trackAppOpenedEvent(fromBackground: fromBackground, observedIdentity: identity, properties: properties)
+    }
+
+    private func openedProperties(_ amplitude: Amplitude) -> [String: Any] {
+        guard amplitude.autocaptureManager.isEnabled(.appLifecycles) else { return [:] }
+        return amplitude.configuration.applicationOpenedProperties?() ?? [:]
     }
 
     func applicationDidEnterBackground(timestamp: Int64) {

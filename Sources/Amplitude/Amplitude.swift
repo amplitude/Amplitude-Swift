@@ -494,7 +494,13 @@ public class Amplitude {
         }
     }
 
-    private func process(event: BaseEvent) {
+    func trackLifecycleEvent(_ eventType: String, eventProperties: [String: Any], observedIdentity: Identity) {
+        let event = BaseEvent(eventType: eventType)
+        event.eventProperties = eventProperties
+        process(event: event, observedIdentity: observedIdentity)
+    }
+
+    private func process(event: BaseEvent, observedIdentity: Identity? = nil) {
         if configuration.optOut {
             logger?.log(message: "Skip event based on opt out configuration")
             return
@@ -506,7 +512,8 @@ public class Amplitude {
             applyIdentityUpdate(updatedIdentity, sendIdentifyIfNeeded: false)
         }
 
-        trackingQueue.async { [self, identity] in
+        let identity = observedIdentity ?? self.identity
+        trackingQueue.async { [self] in
             let events = self.sessions.processEvent(event: event)
             events.forEach { e in
                 e.userId = e.userId ?? identity.userId
@@ -516,8 +523,9 @@ public class Amplitude {
         }
     }
 
-    func onEnterForeground(timestamp: Int64) {
-        trackingQueue.async { [self, identity] in
+    func onEnterForeground(timestamp: Int64, observedIdentity: Identity? = nil) {
+        let identity = observedIdentity ?? self.identity
+        trackingQueue.async { [self] in
             let events = self.sessions.enterForeground(timestamp: timestamp)
             if !configuration.optOut {
                 events.forEach { e in

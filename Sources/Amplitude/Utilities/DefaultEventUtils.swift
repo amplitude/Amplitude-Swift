@@ -16,6 +16,10 @@ public class DefaultEventUtils {
     }
 
     public func trackAppUpdatedInstalledEvent() {
+        trackAppUpdatedInstalledEvent(observedIdentity: nil)
+    }
+
+    func trackAppUpdatedInstalledEvent(observedIdentity: Identity?) {
         guard let amplitude = amplitude else {
             return
         }
@@ -53,17 +57,25 @@ public class DefaultEventUtils {
         }
 
         if previousBuild == nil || previousVersion == nil {
-            amplitude.track(eventType: Constants.AMP_APPLICATION_INSTALLED_EVENT, eventProperties: [
+            track(Constants.AMP_APPLICATION_INSTALLED_EVENT, properties: [
                 Constants.AMP_APP_BUILD_PROPERTY: currentBuild ?? "",
                 Constants.AMP_APP_VERSION_PROPERTY: currentVersion ?? "",
-            ])
+            ], observedIdentity: observedIdentity)
         } else if currentBuild != previousBuild || currentVersion != previousVersion {
-            amplitude.track(eventType: Constants.AMP_APPLICATION_UPDATED_EVENT, eventProperties: [
+            track(Constants.AMP_APPLICATION_UPDATED_EVENT, properties: [
                 Constants.AMP_APP_BUILD_PROPERTY: currentBuild ?? "",
                 Constants.AMP_APP_VERSION_PROPERTY: currentVersion ?? "",
                 Constants.AMP_APP_PREVIOUS_BUILD_PROPERTY: previousBuild ?? "",
                 Constants.AMP_APP_PREVIOUS_VERSION_PROPERTY: previousVersion ?? "",
-            ])
+            ], observedIdentity: observedIdentity)
+        }
+    }
+
+    private func track(_ name: String, properties: [String: Any], observedIdentity: Identity?) {
+        if let observedIdentity {
+            amplitude?.trackLifecycleEvent(name, eventProperties: properties, observedIdentity: observedIdentity)
+        } else {
+            amplitude?.track(eventType: name, eventProperties: properties)
         }
     }
 
@@ -72,7 +84,7 @@ public class DefaultEventUtils {
         amplitude.track(eventType: Constants.AMP_APPLICATION_BACKGROUNDED_EVENT)
     }
 
-    func trackAppOpenedEvent(fromBackground: Bool = false) {
+    func trackAppOpenedEvent(fromBackground: Bool = false, observedIdentity: Identity, properties: [String: Any]) {
         guard let amplitude = amplitude, trackAppLifecycles else {
             return
         }
@@ -80,11 +92,14 @@ public class DefaultEventUtils {
         let info = Bundle.main.infoDictionary
         let currentBuild = info?["CFBundleVersion"] as? String
         let currentVersion = info?["CFBundleShortVersionString"] as? String
-        amplitude.track(eventType: Constants.AMP_APPLICATION_OPENED_EVENT, eventProperties: [
+        let defaults: [String: Any] = [
             Constants.AMP_APP_BUILD_PROPERTY: currentBuild ?? "",
             Constants.AMP_APP_VERSION_PROPERTY: currentVersion ?? "",
             Constants.AMP_APP_FROM_BACKGROUND_PROPERTY: fromBackground,
-        ])
+        ]
+        amplitude.trackLifecycleEvent(Constants.AMP_APPLICATION_OPENED_EVENT,
+                                      eventProperties: defaults.merging(properties) { current, _ in current },
+                                      observedIdentity: observedIdentity)
     }
 
 }
