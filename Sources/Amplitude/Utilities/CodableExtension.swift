@@ -61,7 +61,9 @@ extension KeyedDecodingContainer {
     func asTypedDictionary(_ type: [String: Any].Type) throws -> [String: Any] {
         var dictionary = [String: Any]()
         for key in allKeys {
-            if let boolValue = try? decode(Bool.self, forKey: key) {
+            if try decodeNil(forKey: key) {
+                dictionary[key.stringValue] = NSNull()
+            } else if let boolValue = try? decode(Bool.self, forKey: key) {
                 dictionary[key.stringValue] = boolValue
             } else if let stringValue = try? decode(String.self, forKey: key) {
                 dictionary[key.stringValue] = stringValue
@@ -87,7 +89,7 @@ extension UnkeyedDecodingContainer {
             // See if the current value in the JSON array is `null` first
             // and prevent infite recursion with nested arrays.
             if try decodeNil() {
-                continue
+                array.append(NSNull())
             } else if let value = try? decode(Bool.self) {
                 array.append(value)
             } else if let value = try? decode(Double.self) {
