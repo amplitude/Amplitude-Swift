@@ -589,6 +589,7 @@ final class EventPipelineTests: XCTestCase {
                     config.loggerProvider = ObjCLoggerProviderWrapper(logLevel: .warn) { _, message in
                         guard message.hasPrefix("Configured deviceId") else { return }
                         postedDuringSetup = true
+                        IOSVendorSystem.overrideApplicationState(.background)
                         NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
                     }
                 }
@@ -811,9 +812,9 @@ final class EventPipelineTests: XCTestCase {
     func testDuplicatePipelineRegistrationDoesNotDuplicateStateDelivery() {
         final class RecordingPipeline: EventPipeline {
             var states: [Bool] = []
-            override func applicationWillEnterForeground(timestamp: Int64, fromBackground: Bool) {
+            override func applicationDidEnterForeground(_ transition: ForegroundTransition) {
                 states.append(true)
-                super.applicationWillEnterForeground(timestamp: timestamp, fromBackground: fromBackground)
+                super.applicationDidEnterForeground(transition)
             }
             override func applicationDidEnterBackground(timestamp: Int64) {
                 states.append(false)

@@ -3,30 +3,14 @@
 import Foundation
 import UIKit
 
-/// Platform notifications and cold-start detection are independent of analytics processing.
+/// Turns UIKit notifications into foreground and background transitions. Launching is not one of them: a launch
+/// may never reach the foreground, and scene-based apps report `.background` at launch even when the user opens them.
 class IOSLifecycleMonitor: ApplicationLifecycle {
-    private var emitLaunchOnActivation = false
-    private var emitForegroundOnActivation = false
-
-    @discardableResult
-    override func start() -> Bool {
-        guard super.start() else { return false }
-        switch IOSVendorSystem.applicationState {
-        case .active:
-            becomeActive(launch: true)
-        case .inactive:
-            emitLaunchOnActivation = true
-            emitForegroundOnActivation = true
-        default:
-            break
-        }
-        return true
-    }
-
     override func startObserving() {
+        // Register right away so no transition is missed, background first so that one cannot be left unpaired.
         NotificationCenter.default.addObserver(self,
-                                               selector: #selector(applicationDidFinishLaunchingNotification(notification:)),
-                                               name: UIApplication.didFinishLaunchingNotification,
+                                               selector: #selector(applicationDidEnterBackground(notification:)),
+                                               name: UIApplication.didEnterBackgroundNotification,
                                                object: nil)
         NotificationCenter.default.addObserver(self,
                                                selector: #selector(applicationDidBecomeActive(notification:)),
@@ -36,28 +20,17 @@ class IOSLifecycleMonitor: ApplicationLifecycle {
                                                selector: #selector(applicationWillEnterForeground(notification:)),
                                                name: UIApplication.willEnterForegroundNotification,
                                                object: nil)
-        NotificationCenter.default.addObserver(self,
-                                               selector: #selector(applicationDidEnterBackground(notification:)),
-                                               name: UIApplication.didEnterBackgroundNotification,
-                                               object: nil)
     }
 
-    @objc
-    private func applicationDidFinishLaunchingNotification(notification: Notification) {
-        didFinishLaunching()
-        // Apps without scenes use their initial activation as the foreground signal.
-        if !IOSVendorSystem.usesScenes {
-            emitForegroundOnActivation = true
+    override func reportCurrentState() {
+        if IOSVendorSystem.applicationState == .active {
+            becomeActive()
         }
     }
 
     @objc
     private func applicationDidBecomeActive(notification: Notification) {
-        guard emitLaunchOnActivation || emitForegroundOnActivation else { return }
-        let emitLaunch = emitLaunchOnActivation
-        emitLaunchOnActivation = false
-        emitForegroundOnActivation = false
-        becomeActive(launch: emitLaunch)
+        becomeActive()
     }
 
     @objc

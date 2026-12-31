@@ -283,10 +283,7 @@ public class EventPipeline: ApplicationLifecycleObserver {
         return count != 0 ? count : 1
     }
 
-    func applicationDidBecomeActive(launch: Bool) { enterForeground() }
-    func applicationWillEnterForeground(timestamp: Int64, fromBackground: Bool) { enterForeground() }
-
-    private func enterForeground() {
+    func applicationDidEnterForeground(_ transition: ForegroundTransition) {
         uploadsQueue.async { [weak self] in
             self?.isInForeground = true
             self?.uploadsBlockedUntilForeground = false
