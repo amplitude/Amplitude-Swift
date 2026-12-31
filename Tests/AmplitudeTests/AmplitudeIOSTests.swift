@@ -4,6 +4,26 @@ import XCTest
 @testable import AmplitudeSwift
 
 final class AmplitudeIOSTests: XCTestCase {
+    private final class VersionStorage: FakeInMemoryStorage {
+        override func read<T>(key: StorageKey) -> T? {
+            assertVersionAccess(key)
+            return super.read(key: key)
+        }
+
+        override func write(key: StorageKey, value: Any?) throws {
+            assertVersionAccess(key)
+            try super.write(key: key, value: value)
+        }
+
+        var allowsMainThreadVersionAccess = true
+
+        private func assertVersionAccess(_ key: StorageKey) {
+            if Thread.isMainThread && (key == .APP_BUILD || key == .APP_VERSION) {
+                XCTAssertTrue(allowsMainThreadVersionAccess, "Lifecycle callback accessed version storage on main")
+            }
+        }
+    }
+
     private var storageMem: FakeInMemoryStorage!
     private var interceptStorageMem: FakeInMemoryStorage!
     private var window: UIWindow!
@@ -21,11 +41,135 @@ final class AmplitudeIOSTests: XCTestCase {
 
     override func tearDown() {
         IOSVendorSystem.overrideApplicationState(nil)
-        IOSVendorSystem.overrideUsesScenes(nil)
         super.tearDown()
     }
 
+    func testForegroundEventsStayAheadOfCallerEventsAndBackgrounding() throws {
+        try assertLifecycleOrdering(notification: UIApplication.willEnterForegroundNotification, instanceName: #function)
+    }
+
+    func testActiveFallbackEventsStayAheadOfCallerEventsAndBackgrounding() throws {
+        try assertLifecycleOrdering(notification: UIApplication.didBecomeActiveNotification, instanceName: #function)
+    }
+
+    func testColdLaunchEventsStayAheadOfCallerEventsAndBackgrounding() throws {
+        try assertLifecycleOrdering(notification: UIApplication.didBecomeActiveNotification, instanceName: #function,
+                                    initialState: .inactive, receivesLaunch: true)
+    }
+
+    private func assertLifecycleOrdering(notification: Notification.Name, instanceName: String,
+                                         initialState: UIApplication.State = .background, receivesLaunch: Bool = false) throws {
+        IOSVendorSystem.overrideApplicationState(initialState)
+        let versionStorage = VersionStorage()
+        try versionStorage.write(key: StorageKey.APP_BUILD, value: "old-build")
+        try versionStorage.write(key: StorageKey.APP_VERSION, value: "old-version")
+        let amplitude = Amplitude(configuration: Configuration(
+            apiKey: "local-test", instanceName: instanceName,
+            storageProvider: versionStorage, identifyStorageProvider: interceptStorageMem,
+            autocapture: [.sessions, .appLifecycles],
+            offline: NetworkConnectivityCheckerPlugin.Disabled,
+            enableAutoCaptureRemoteConfig: false,
+            httpClient: RemoteConfigMockServer()
+        ))
+        let collector = EventCollectorPlugin()
+        amplitude.add(plugin: collector)
+        amplitude.waitForTrackingQueue()
+
+        versionStorage.allowsMainThreadVersionAccess = false
+        let releaseQueue = DispatchSemaphore(value: 0)
+        amplitude.trackingQueue.async { releaseQueue.wait() }
+        IOSVendorSystem.overrideApplicationState(.inactive)
+        if receivesLaunch {
+            NotificationCenter.default.post(name: UIApplication.didFinishLaunchingNotification, object: nil)
+        }
+        NotificationCenter.default.post(name: notification, object: nil)
+        amplitude.track(eventType: "caller_event")
+        IOSVendorSystem.overrideApplicationState(.background)
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        releaseQueue.signal()
+        for _ in 0..<4 { amplitude.waitForTrackingQueue() }
+
+        versionStorage.allowsMainThreadVersionAccess = true
+        XCTAssertEqual(versionStorage.read(key: .APP_BUILD) as String?, Bundle.main.infoDictionary?["CFBundleVersion"] as? String)
+        XCTAssertEqual(collector.events.map { $0.eventType }, [
+            Constants.AMP_SESSION_START_EVENT, Constants.AMP_APPLICATION_UPDATED_EVENT,
+            Constants.AMP_APPLICATION_OPENED_EVENT, "caller_event", Constants.AMP_APPLICATION_BACKGROUNDED_EVENT
+        ])
+    }
+
+    func testSDK727BackgroundLaunchDefersUntilForeground() throws {
+        try assertBackgroundLifecycle(instanceName: #function, receivesLaunch: true)
+    }
+
+    func testSDK727LateBackgroundInitializationDefersUntilForeground() throws {
+        try assertBackgroundLifecycle(instanceName: #function, receivesLaunch: false)
+    }
+
+    func testLateBackgroundInitializationOpensWhenForegroundNotificationWasMissed() throws {
+        try assertBackgroundLifecycle(instanceName: #function, receivesLaunch: false, missesForeground: true)
+    }
+
+    func testSDK727BackgroundInstallDefersUntilForeground() throws {
+        try assertBackgroundLifecycle(instanceName: #function, receivesLaunch: true, installed: true)
+    }
+
+    private func assertBackgroundLifecycle(instanceName: String, receivesLaunch: Bool,
+                                           installed: Bool = false, missesForeground: Bool = false) throws {
+        let lifecycleEvent = installed ? Constants.AMP_APPLICATION_INSTALLED_EVENT : Constants.AMP_APPLICATION_UPDATED_EVENT
+        IOSVendorSystem.overrideApplicationState(.background)
+        if !installed {
+            try storageMem.write(key: StorageKey.APP_BUILD, value: "old-build")
+            try storageMem.write(key: StorageKey.APP_VERSION, value: "old-version")
+        }
+        try storageMem.write(key: StorageKey.PREVIOUS_SESSION_ID, value: Int64(1000))
+        try storageMem.write(key: StorageKey.LAST_EVENT_TIME, value: Int64(1100))
+        let amplitude = Amplitude(configuration: Configuration(
+            apiKey: "local-test", instanceName: instanceName,
+            storageProvider: storageMem, identifyStorageProvider: interceptStorageMem,
+            minTimeBetweenSessionsMillis: 300000,
+            autocapture: [.sessions, .appLifecycles],
+            offline: NetworkConnectivityCheckerPlugin.Disabled,
+            enableAutoCaptureRemoteConfig: false,
+            httpClient: RemoteConfigMockServer()
+        ))
+        let eventCollector = EventCollectorPlugin()
+        amplitude.add(plugin: eventCollector)
+        amplitude.waitForTrackingQueue()
+        if receivesLaunch {
+            NotificationCenter.default.post(name: UIApplication.didFinishLaunchingNotification, object: nil)
+        }
+        amplitude.track(event: BaseEvent(sessionId: -1, eventType: "background_work"))
+        amplitude.waitForTrackingQueue()
+        amplitude.waitForTrackingQueue()
+        XCTAssertEqual(storageMem.events().map { $0.eventType }, ["background_work"])
+        XCTAssertEqual(amplitude.getSessionId(), 1000)
+        XCTAssertEqual(storageMem.read(key: StorageKey.APP_BUILD) as String?, installed ? nil : "old-build")
+        // UIKit posts this with or without scenes when an app launched in the background is opened.
+        if !missesForeground {
+            NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        }
+        IOSVendorSystem.overrideApplicationState(.active)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        for _ in 0..<4 { amplitude.waitForTrackingQueue() }
+        let events = storageMem.events()
+        XCTAssertEqual(events.map { $0.eventType }, ["background_work", Constants.AMP_SESSION_END_EVENT,
+            Constants.AMP_SESSION_START_EVENT, lifecycleEvent, Constants.AMP_APPLICATION_OPENED_EVENT])
+        // Activation alone does not tell where the app came from.
+        XCTAssertEqual(getDictionary(try XCTUnwrap(events.last?.eventProperties))[
+            Constants.AMP_APP_FROM_BACKGROUND_PROPERTY
+        ] as? Bool, !missesForeground)
+        XCTAssertNotEqual(amplitude.getSessionId(), 1000)
+        XCTAssertTrue(events.dropFirst(2).allSatisfy { $0.sessionId == amplitude.getSessionId() })
+        XCTAssertEqual(storageMem.read(key: StorageKey.APP_BUILD) as String?, Bundle.main.infoDictionary?["CFBundleVersion"] as? String)
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        for _ in 0..<4 { amplitude.waitForTrackingQueue() }
+        XCTAssertEqual(eventCollector.events.filter { $0.eventType == lifecycleEvent }.count, 1)
+    }
+
     func testDidFinishLaunching_ApplicationInstalled() throws {
+        IOSVendorSystem.overrideApplicationState(.inactive)
         let configuration = Configuration(
             apiKey: "api-key",
             instanceName: #function,
@@ -36,9 +180,9 @@ final class AmplitudeIOSTests: XCTestCase {
             httpClient: RemoteConfigMockServer()
         )
         let amplitude = Amplitude(configuration: configuration)
-        try storageMem.write(key: StorageKey.APP_BUILD, value: nil)
-        try storageMem.write(key: StorageKey.APP_VERSION, value: nil)
         NotificationCenter.default.post(name: UIApplication.didFinishLaunchingNotification, object: nil)
+        XCTAssertTrue(storageMem.events().isEmpty)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
 
         amplitude.waitForTrackingQueue()
         // wait twice for async event generate
@@ -49,7 +193,7 @@ final class AmplitudeIOSTests: XCTestCase {
         let currentVersion = info?["CFBundleShortVersionString"] ?? ""
 
         let events = storageMem.events()
-        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.count, 2)
         XCTAssertEqual(events[0].eventType, Constants.AMP_APPLICATION_INSTALLED_EVENT)
         XCTAssertEqual(getDictionary(events[0].eventProperties!), [
             Constants.AMP_APP_BUILD_PROPERTY: currentBuild,
@@ -58,6 +202,7 @@ final class AmplitudeIOSTests: XCTestCase {
     }
 
     func testDidFinishLaunching_ApplicationUpdated() throws {
+        IOSVendorSystem.overrideApplicationState(.inactive)
         let configuration = Configuration(
             apiKey: "api-key",
             instanceName: #function,
@@ -71,6 +216,8 @@ final class AmplitudeIOSTests: XCTestCase {
         try storageMem.write(key: StorageKey.APP_VERSION, value: "xyz")
         let amplitude = Amplitude(configuration: configuration)
         NotificationCenter.default.post(name: UIApplication.didFinishLaunchingNotification, object: nil)
+        XCTAssertTrue(storageMem.events().isEmpty)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
         amplitude.waitForTrackingQueue()
         // wait twice for async event generate
         amplitude.waitForTrackingQueue()
@@ -80,7 +227,7 @@ final class AmplitudeIOSTests: XCTestCase {
         let currentVersion = info?["CFBundleShortVersionString"] ?? ""
 
         let events = storageMem.events()
-        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events.count, 2)
         XCTAssertEqual(events[0].eventType, Constants.AMP_APPLICATION_UPDATED_EVENT)
         XCTAssertEqual(getDictionary(events[0].eventProperties!), [
             Constants.AMP_APP_BUILD_PROPERTY: currentBuild,
@@ -90,7 +237,50 @@ final class AmplitudeIOSTests: XCTestCase {
         ])
     }
 
+    func testLaunchUpdateUsesIdentityWhenTrackingRuns() throws {
+        let update = try XCTUnwrap(try launchUpdate(instanceName: #function) { amplitude in
+            amplitude.setUserId(userId: "after launch")
+        })
+        XCTAssertEqual(update.userId, "after launch")
+    }
+
+    func testLaunchUpdateRespectsOptOutWhenTrackingRuns() throws {
+        XCTAssertNil(try launchUpdate(instanceName: #function) { amplitude in
+            amplitude.configuration.optOut = true
+        })
+    }
+
+    func testLaunchUpdateRespectsAutocaptureWhenTrackingRuns() throws {
+        XCTAssertNil(try launchUpdate(instanceName: #function) { amplitude in
+            amplitude.autocaptureManager.handleRemoteConfig(["appLifecycles": false])
+        })
+    }
+
+    private func launchUpdate(instanceName: String, configure: (Amplitude) -> Void) throws -> BaseEvent? {
+        IOSVendorSystem.overrideApplicationState(.inactive)
+        try storageMem.write(key: .APP_BUILD, value: "old-build")
+        try storageMem.write(key: .APP_VERSION, value: "old-version")
+        let configuration = lifecycleConfiguration()
+        configuration.instanceName = instanceName
+        let amplitude = Amplitude(configuration: configuration)
+        amplitude.setUserId(userId: "before launch")
+        amplitude.waitForTrackingQueue()
+
+        amplitude.trackingQueue.suspend()
+        NotificationCenter.default.post(name: UIApplication.didFinishLaunchingNotification, object: nil)
+        configure(amplitude)
+        IOSVendorSystem.overrideApplicationState(.active)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        amplitude.trackingQueue.resume()
+        amplitude.waitForTrackingQueue()
+        amplitude.waitForTrackingQueue()
+
+        XCTAssertEqual(storageMem.read(key: .APP_BUILD) as String?, Bundle.main.infoDictionary?["CFBundleVersion"] as? String)
+        return storageMem.events().first { $0.eventType == Constants.AMP_APPLICATION_UPDATED_EVENT }
+    }
+
     func testDidFinishLaunching_ApplicationOpened() throws {
+        IOSVendorSystem.overrideApplicationState(.inactive)
         let configuration = Configuration(
             apiKey: "api-key",
             storageProvider: storageMem,
@@ -131,6 +321,9 @@ final class AmplitudeIOSTests: XCTestCase {
         let currentBuild = info?["CFBundleVersion"] ?? ""
         let currentVersion = info?["CFBundleShortVersionString"] ?? ""
 
+        IOSVendorSystem.overrideApplicationState(.background)
+        try storageMem.write(key: .APP_BUILD, value: currentBuild)
+        try storageMem.write(key: .APP_VERSION, value: currentVersion)
         let amplitude = Amplitude(configuration: configuration)
 
         IOSVendorSystem.overrideApplicationState(.inactive)
@@ -161,8 +354,7 @@ final class AmplitudeIOSTests: XCTestCase {
     }
 
     func testDidBecomeActivePreSceneDelegate() {
-
-        IOSVendorSystem.overrideUsesScenes(false)
+        IOSVendorSystem.overrideApplicationState(.inactive)
 
         let configuration = Configuration(
             apiKey: "api-key",
@@ -290,17 +482,9 @@ final class AmplitudeIOSTests: XCTestCase {
         var events: [String] = []
         var fromBackground: Bool?
 
-        func applicationDidFinishLaunching() {
-            events.append("launch")
-        }
-
-        func applicationDidBecomeActive(launch: Bool) {
-            events.append(launch ? "initial activation" : "activation")
-        }
-
-        func applicationWillEnterForeground(timestamp: Int64, fromBackground: Bool) {
-            events.append("foreground")
-            self.fromBackground = fromBackground
+        func applicationDidEnterForeground(_ transition: ForegroundTransition) {
+            events.append(transition.viaActivation ? "activation" : "foreground")
+            fromBackground = transition.fromBackground
         }
 
         func applicationDidEnterBackground(timestamp: Int64) {
@@ -322,8 +506,37 @@ final class AmplitudeIOSTests: XCTestCase {
         NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
 
-        XCTAssertEqual(observer.events, ["launch", "foreground", "background"])
+        XCTAssertEqual(observer.events, ["foreground", "background"])
         XCTAssertEqual(observer.fromBackground, true)
+    }
+
+    func testColdLaunchWithoutScenesReportsActivationInsteadOfForeground() {
+        IOSVendorSystem.overrideApplicationState(.inactive)
+        let lifecycle = VendorSystem.current.makeApplicationLifecycle()
+        let observer = LifecycleObserver()
+        lifecycle.addObserver(observer)
+        lifecycle.start()
+
+        NotificationCenter.default.post(name: UIApplication.didFinishLaunchingNotification, object: nil)
+        IOSVendorSystem.overrideApplicationState(.active)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+
+        XCTAssertEqual(observer.events, ["activation"])
+    }
+
+    func testLateBackgroundInitializationReportsLaunchOnceWithoutLaunchNotification() {
+        IOSVendorSystem.overrideApplicationState(.background)
+        let lifecycle = VendorSystem.current.makeApplicationLifecycle()
+        let observer = LifecycleObserver()
+        lifecycle.addObserver(observer)
+        lifecycle.start()
+
+        IOSVendorSystem.overrideApplicationState(.active)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+
+        XCTAssertEqual(observer.events, ["activation"])
     }
 
     func testRepeatedStartWhileActiveDeliversInitialActivationOnce() {
@@ -332,10 +545,12 @@ final class AmplitudeIOSTests: XCTestCase {
         let observer = LifecycleObserver()
         lifecycle.addObserver(observer)
 
-        lifecycle.start()
-        lifecycle.start()
+        XCTAssertTrue(lifecycle.start())
+        XCTAssertFalse(lifecycle.start())
+        lifecycle.reportCurrentState()
+        lifecycle.reportCurrentState()
 
-        XCTAssertEqual(observer.events, ["initial activation"])
+        XCTAssertEqual(observer.events, ["activation"])
     }
 
     func testLifecycleDoesNotRetainObservers() {
@@ -372,6 +587,7 @@ final class AmplitudeIOSTests: XCTestCase {
 
         let events = storageMem.events()
         XCTAssertEqual(events.map(\.eventType), [Constants.AMP_SESSION_START_EVENT,
+                                                Constants.AMP_APPLICATION_INSTALLED_EVENT,
                                                 Constants.AMP_APPLICATION_OPENED_EVENT,
                                                 "after foreground"])
         let sessionId = try XCTUnwrap(events.first?.sessionId)
@@ -390,8 +606,7 @@ final class AmplitudeIOSTests: XCTestCase {
         )
         configuration.flushEventsOnClose = false
         let amplitude = Amplitude(configuration: configuration)
-        amplitude.waitForTrackingQueue()
-        amplitude.waitForTrackingQueue()
+        waitForStartupEvents(amplitude)
         let initialEventCount = storageMem.events().count
         let laterTimestamp = Int64(Date().timeIntervalSince1970 * 1000) + Int64(configuration.minTimeBetweenSessionsMillis * 2)
 
@@ -410,7 +625,7 @@ final class AmplitudeIOSTests: XCTestCase {
         XCTAssertEqual(events.last?.sessionId, laterTimestamp, "Background events respect the session timeout")
     }
 
-    func testLaunchAndForegroundPreserveDeferredInstallOrdering() {
+    func testBackgroundLaunchDefersInstallUntilForegroundAndBeforeOpened() {
         IOSVendorSystem.overrideApplicationState(.background)
         let amplitude = Amplitude(configuration: lifecycleConfiguration())
         amplitude.waitForTrackingQueue()
@@ -422,10 +637,9 @@ final class AmplitudeIOSTests: XCTestCase {
         amplitude.waitForTrackingQueue()
         amplitude.waitForTrackingQueue()
 
-        // The original launch handler generated its event on tracking, after foreground work was queued.
         XCTAssertEqual(storageMem.events().map(\.eventType), [Constants.AMP_SESSION_START_EVENT,
-                                                             Constants.AMP_APPLICATION_OPENED_EVENT,
-                                                             Constants.AMP_APPLICATION_INSTALLED_EVENT])
+                                                             Constants.AMP_APPLICATION_INSTALLED_EVENT,
+                                                             Constants.AMP_APPLICATION_OPENED_EVENT])
     }
 
     func testInitialActivationDefersIdentityCaptureAndEventGeneration() {
@@ -444,9 +658,9 @@ final class AmplitudeIOSTests: XCTestCase {
 
         let events = storageMem.events()
         XCTAssertEqual(events.map(\.eventType), [Constants.AMP_SESSION_START_EVENT,
-                                                "queued during activation",
                                                 Constants.AMP_APPLICATION_INSTALLED_EVENT,
-                                                Constants.AMP_APPLICATION_OPENED_EVENT])
+                                                Constants.AMP_APPLICATION_OPENED_EVENT,
+                                                "queued during activation"])
         XCTAssertTrue(events.allSatisfy { $0.userId == "after activation" })
     }
 
@@ -525,6 +739,7 @@ final class AmplitudeIOSTests: XCTestCase {
 
         XCTAssertTrue(postedDuringSetup)
         XCTAssertEqual(storageMem.events().map(\.eventType), [Constants.AMP_SESSION_START_EVENT,
+                                                             Constants.AMP_APPLICATION_INSTALLED_EVENT,
                                                              Constants.AMP_APPLICATION_OPENED_EVENT,
                                                              Constants.AMP_APPLICATION_BACKGROUNDED_EVENT])
     }
@@ -553,8 +768,7 @@ final class AmplitudeIOSTests: XCTestCase {
             if appState == .inactive {
                 NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
             }
-            amplitude.waitForTrackingQueue()
-            amplitude.waitForTrackingQueue()
+            waitForStartupEvents(amplitude)
 
             let events = storage.events()
             XCTAssertEqual(events.map(\.eventType), [Constants.AMP_SESSION_START_EVENT,
@@ -636,8 +850,7 @@ final class AmplitudeIOSTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.01)
             storage.userIdWriteMayFinish.signal()
             callers.wait()
-            amplitude.waitForTrackingQueue()
-            amplitude.waitForTrackingQueue()
+            waitForStartupEvents(amplitude)
 
             let queuedAndInterceptedEvents = (storageMem.events() + interceptStorageMem.events())
                 .filter { $0.eventType != Constants.AMP_SESSION_END_EVENT }
@@ -667,7 +880,7 @@ final class AmplitudeIOSTests: XCTestCase {
         IOSVendorSystem.overrideApplicationState(.active)
 
         let amplitude = Amplitude(configuration: configuration)
-        amplitude.waitForTrackingQueue()
+        waitForStartupEvents(amplitude)
         // wait twice for async event generate
         amplitude.waitForTrackingQueue()
 
@@ -726,6 +939,258 @@ final class AmplitudeIOSTests: XCTestCase {
 
     func getDictionary(_ props: [String: Any?]) -> NSDictionary {
         NSDictionary(dictionary: props as [AnyHashable: Any])
+    }
+}
+
+private extension XCTestCase {
+    /// An already active app is reported from trackingQueue through a main turn, which enqueues the startup events.
+    func waitForStartupEvents(_ amplitude: Amplitude) {
+        for _ in 0..<2 {
+            amplitude.waitForTrackingQueue()
+            let mainTurn = expectation(description: "main turn")
+            DispatchQueue.main.async { mainTurn.fulfill() }
+            wait(for: [mainTurn], timeout: 10)
+        }
+        amplitude.waitForTrackingQueue()
+        amplitude.waitForTrackingQueue()
+    }
+}
+
+/// Installed, Updated and Opened across launch sequences and SDK creation times.
+final class LifecycleTransitionTests: XCTestCase {
+    override func tearDown() {
+        IOSVendorSystem.overrideApplicationState(nil)
+        super.tearDown()
+    }
+
+    private func make(_ storage: FakeInMemoryStorage, _ name: String) throws -> Configuration {
+        try storage.write(key: .APP_BUILD, value: "old-build")
+        try storage.write(key: .APP_VERSION, value: "old-version")
+        return Configuration(apiKey: "test", instanceName: name + UUID().uuidString,
+                             storageProvider: storage, identifyStorageProvider: FakeInMemoryStorage(),
+                             flushEventsOnClose: false, autocapture: [.sessions, .appLifecycles],
+                             offline: NetworkConnectivityCheckerPlugin.Disabled,
+                             enableAutoCaptureRemoteConfig: false, httpClient: RemoteConfigMockServer())
+    }
+
+    private func post(_ name: Notification.Name, state: UIApplication.State) {
+        IOSVendorSystem.overrideApplicationState(state)
+        NotificationCenter.default.post(name: name, object: nil)
+    }
+
+    private func drain(_ a: Amplitude) { waitForStartupEvents(a) }
+
+    private let expectedOpen = [Constants.AMP_SESSION_START_EVENT, Constants.AMP_APPLICATION_UPDATED_EVENT,
+                                Constants.AMP_APPLICATION_OPENED_EVENT]
+
+    /// Late init while inactive, activation then backgrounding while tracking is busy.
+    func testActivationThenBackgroundWhileTrackingIsBusy() throws {
+        IOSVendorSystem.overrideApplicationState(.inactive)
+        let storage = FakeInMemoryStorage()
+        let config = try make(storage, #function)
+        let amplitude = Amplitude(configuration: config)
+        drain(amplitude)
+        amplitude.trackingQueue.suspend()
+        post(UIApplication.didBecomeActiveNotification, state: .active)
+        amplitude.track(eventType: "caller_event")
+        post(UIApplication.didEnterBackgroundNotification, state: .background)
+        amplitude.trackingQueue.resume()
+        drain(amplitude)
+        XCTAssertEqual(storage.events().map(\.eventType),
+                       expectedOpen + ["caller_event", Constants.AMP_APPLICATION_BACKGROUNDED_EVENT])
+        let before = amplitude.getSessionId()
+        let later = Int64(Date().timeIntervalSince1970 * 1000) + Int64(config.minTimeBetweenSessionsMillis * 2)
+        amplitude.track(event: BaseEvent(timestamp: later, eventType: "much later in background"))
+        drain(amplitude)
+        XCTAssertNotEqual(amplitude.getSessionId(), before, "inForeground is stuck after backgrounding")
+    }
+
+    /// Runs `body` while the SDK is being created off main, after lifecycle observation started and before the
+    /// device id exists. Main is blocked meanwhile, so blocks queued on it have not run yet.
+    private func createOffMain(_ config: Configuration, body: @escaping () -> Void) -> Amplitude {
+        var amplitude: Amplitude!
+        let done = expectation(description: "init")
+        let reached = DispatchSemaphore(value: 0), proceed = DispatchSemaphore(value: 0)
+        // ContextPlugin asks for this just before it generates the device id, without holding any lock.
+        let options = PausingOptions()
+        options.onIDFV = { reached.signal(); proceed.wait() }
+        config.trackingOptions = options
+        DispatchQueue.global().async { amplitude = Amplitude(configuration: config); done.fulfill() }
+        reached.wait()
+        body()
+        proceed.signal()
+        wait(for: [done], timeout: 10)
+        drain(amplitude)
+        return amplitude
+    }
+
+    private final class PausingOptions: TrackingOptions {
+        var onIDFV: (() -> Void)?
+        override func shouldTrackIDFV() -> Bool {
+            if let hook = onIDFV { onIDFV = nil; hook() }
+            return super.shouldTrackIDFV()
+        }
+    }
+
+    /// fresh install, foreground arrives before the device id is generated.
+    func testForegroundBeforeDeviceIdExistsKeepsEvents() throws {
+        IOSVendorSystem.overrideApplicationState(.background)
+        let storage = FakeInMemoryStorage()
+        let config = try make(storage, #function)
+        let amplitude = createOffMain(config) {
+            self.post(UIApplication.willEnterForegroundNotification, state: .inactive)
+            self.post(UIApplication.didBecomeActiveNotification, state: .active)
+        }
+        XCTAssertNotNil(amplitude.getDeviceId())
+        let events = storage.events()
+        XCTAssertEqual(events.map(\.eventType), expectedOpen)
+        XCTAssertTrue(events.allSatisfy { $0.deviceId != nil })
+    }
+
+    /// the app backgrounds while main has not had a turn since the SDK creation started.
+    func testBackgroundWhileMainIsBusyIsNotMissed() throws {
+        IOSVendorSystem.overrideApplicationState(.active)
+        let storage = FakeInMemoryStorage()
+        let config = try make(storage, #function)
+        config.userId = "user" // the device id does not exist yet
+        let amplitude = createOffMain(config) {
+            self.post(UIApplication.didEnterBackgroundNotification, state: .background)
+        }
+        // The opening ended before it could be reported. The update stays pending for the next one.
+        XCTAssertEqual(storage.events().map(\.eventType),
+                       [Constants.AMP_SESSION_START_EVENT, Constants.AMP_APPLICATION_BACKGROUNDED_EVENT])
+        let pipeline = amplitude.plugins(type: AmplitudeDestinationPlugin.self)[0].pipeline!
+        pipeline.httpClient.callbackQueue.sync {}
+#if targetEnvironment(macCatalyst)
+        XCTAssertEqual(pipeline.flushTimer?.isRunning, true)
+#else
+        XCTAssertEqual(pipeline.flushTimer?.isRunning, false, "timer keeps running in the background")
+#endif
+        let before = amplitude.getSessionId()
+        let later = Int64(Date().timeIntervalSince1970 * 1000) + Int64(config.minTimeBetweenSessionsMillis * 2)
+        amplitude.track(event: BaseEvent(timestamp: later, eventType: "much later in background"))
+        drain(amplitude)
+        XCTAssertNotEqual(amplitude.getSessionId(), before, "inForeground is stuck after backgrounding")
+        post(UIApplication.willEnterForegroundNotification, state: .background)
+        drain(amplitude)
+        XCTAssertEqual(storage.events().suffix(2).map(\.eventType),
+                       [Constants.AMP_APPLICATION_UPDATED_EVENT, Constants.AMP_APPLICATION_OPENED_EVENT])
+    }
+
+    /// non-scene app launched in the background, then opened by the user.
+    func testBackgroundLaunchThenOpenWithoutScenes() throws {
+        IOSVendorSystem.overrideApplicationState(.background)
+        let storage = FakeInMemoryStorage()
+        let amplitude = Amplitude(configuration: try make(storage, #function))
+        post(UIApplication.didFinishLaunchingNotification, state: .background)
+        drain(amplitude)
+        XCTAssertEqual(storage.events().map(\.eventType), [], "a background launch must not emit anything")
+        XCTAssertEqual(storage.read(key: .APP_BUILD) as String?, "old-build")
+        post(UIApplication.willEnterForegroundNotification, state: .background)
+        post(UIApplication.didBecomeActiveNotification, state: .active)
+        drain(amplitude)
+        XCTAssertEqual(storage.events().map(\.eventType), expectedOpen)
+    }
+
+    /// scene app cold launch. UIKit reports .background at launch even though the user opened the app.
+    func testColdLaunchWithScenes() throws {
+        IOSVendorSystem.overrideApplicationState(.background)
+        let storage = FakeInMemoryStorage()
+        let amplitude = Amplitude(configuration: try make(storage, #function))
+        post(UIApplication.didFinishLaunchingNotification, state: .background)
+        post(UIApplication.willEnterForegroundNotification, state: .inactive)
+        post(UIApplication.didBecomeActiveNotification, state: .active)
+        drain(amplitude)
+        XCTAssertEqual(storage.events().map(\.eventType), expectedOpen)
+    }
+
+    /// pre-scene cold launch.
+    func testColdLaunchWithoutScenes() throws {
+        IOSVendorSystem.overrideApplicationState(.inactive)
+        let storage = FakeInMemoryStorage()
+        let amplitude = Amplitude(configuration: try make(storage, #function))
+        post(UIApplication.didFinishLaunchingNotification, state: .inactive)
+        post(UIApplication.didBecomeActiveNotification, state: .active)
+        drain(amplitude)
+        XCTAssertEqual(storage.events().map(\.eventType), expectedOpen)
+    }
+
+    /// What the host does right after creating the SDK in an active app applies to the startup events.
+    func testHostCodeRightAfterCreationAppliesToStartupEvents() throws {
+        for createsOnMain in [true, false] {
+            IOSVendorSystem.overrideApplicationState(.active)
+            let storage = FakeInMemoryStorage()
+            let config = try make(storage, #function)
+            var amplitude: Amplitude!
+            let create = {
+                amplitude = Amplitude(configuration: config)
+                amplitude.setUserId(userId: "user")
+                amplitude.setSessionId(timestamp: 5_000_000_000_000)
+                amplitude.track(eventType: "host_event")
+            }
+            if createsOnMain {
+                create()
+            } else {
+                // Main gets a turn while the SDK is being created, then stays busy until the host is done.
+                let created = DispatchSemaphore(value: 0)
+                let turnDuringCreation = expectation(description: "main turn during creation")
+                let options = PausingOptions()
+                options.onIDFV = { DispatchQueue.main.sync { turnDuringCreation.fulfill() } }
+                config.trackingOptions = options
+                DispatchQueue.global().async { create(); created.signal() }
+                wait(for: [turnDuringCreation], timeout: 10)
+                created.wait()
+            }
+            drain(amplitude)
+            let events = storage.events()
+            XCTAssertEqual(events.map(\.eventType), [Constants.AMP_SESSION_START_EVENT, "host_event",
+                                                    Constants.AMP_APPLICATION_UPDATED_EVENT,
+                                                    Constants.AMP_APPLICATION_OPENED_EVENT])
+            XCTAssertTrue(events.allSatisfy { $0.sessionId == 5_000_000_000_000 && $0.userId == "user" })
+        }
+    }
+
+    func testOpenedIsNotSentForAnOpeningWhileOptedOut() throws {
+        IOSVendorSystem.overrideApplicationState(.background)
+        let storage = FakeInMemoryStorage()
+        let config = try make(storage, #function)
+        config.optOut = true
+        let amplitude = Amplitude(configuration: config)
+        drain(amplitude)
+        amplitude.trackingQueue.suspend()
+        post(UIApplication.willEnterForegroundNotification, state: .background)
+        config.optOut = false
+        amplitude.trackingQueue.resume()
+        drain(amplitude)
+        XCTAssertFalse(storage.events().contains { $0.eventType == Constants.AMP_APPLICATION_OPENED_EVENT })
+    }
+
+    /// Identity stays locked while it is written to storage, which may in turn wait for main.
+    func testActivationDoesNotWaitForIdentityWrites() throws {
+        final class BlockingStorage: FakeInMemoryStorage {
+            var onUserIdWrite: (() -> Void)?
+            override func write(key: StorageKey, value: Any?) throws {
+                if key == .USER_ID { onUserIdWrite?() }
+                try super.write(key: key, value: value)
+            }
+        }
+        IOSVendorSystem.overrideApplicationState(.inactive)
+        let storage = BlockingStorage()
+        let amplitude = Amplitude(configuration: try make(storage, #function))
+        drain(amplitude)
+        let writing = DispatchSemaphore(value: 0), activated = DispatchSemaphore(value: 0)
+        let written = expectation(description: "user id written")
+        storage.onUserIdWrite = {
+            writing.signal()
+            XCTAssertEqual(activated.wait(timeout: .now() + 2), .success, "activation is waiting for the identity write")
+        }
+        DispatchQueue.global().async { amplitude.setUserId(userId: "user"); written.fulfill() }
+        writing.wait()
+        post(UIApplication.didBecomeActiveNotification, state: .active)
+        activated.signal()
+        wait(for: [written], timeout: 10)
+        drain(amplitude)
+        XCTAssertEqual(storage.events().map(\.eventType), expectedOpen)
     }
 }
 #endif

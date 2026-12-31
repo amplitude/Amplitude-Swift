@@ -507,25 +507,33 @@ public class Amplitude {
         }
 
         trackingQueue.async { [self, identity] in
-            let events = self.sessions.processEvent(event: event)
-            events.forEach { e in
-                e.userId = e.userId ?? identity.userId
-                e.deviceId = e.deviceId ?? identity.deviceId
-                self.timeline.processEvent(event: e)
-            }
+            process(sessions.processEvent(event: event), identity: identity)
         }
     }
 
-    func onEnterForeground(timestamp: Int64) {
-        trackingQueue.async { [self, identity] in
-            let events = self.sessions.enterForeground(timestamp: timestamp)
-            if !configuration.optOut {
-                events.forEach { e in
-                    e.userId = e.userId ?? identity.userId
-                    e.deviceId = e.deviceId ?? identity.deviceId
-                    self.timeline.processEvent(event: e)
-                }
-            }
+    private func process(_ events: [BaseEvent], identity: Identity) {
+        events.forEach { e in
+            e.userId = e.userId ?? identity.userId
+            e.deviceId = e.deviceId ?? identity.deviceId
+            timeline.processEvent(event: e)
+        }
+    }
+
+    /// Enters the foreground and emits the events this causes as one unit on `trackingQueue`, so caller
+    /// events and a following background transition cannot interleave with them.
+    /// - Parameters:
+    ///   - identity: Identity for the resulting events. When nil, it is read when tracking runs.
+    ///   - makeEvents: Runs on `trackingQueue` even when opted out, so it may access storage.
+    func onEnterForeground(timestamp: Int64,
+                           identity: Identity? = nil,
+                           makeEvents: @escaping () -> [BaseEvent] = { [] }) {
+        trackingQueue.async { [self] in
+            let events = makeEvents()
+            let identity = identity ?? self.identity
+            let sessionEvents = sessions.enterForeground(timestamp: timestamp)
+            guard !configuration.optOut else { return }
+            process(sessionEvents, identity: identity)
+            events.forEach { process(sessions.processEvent(event: $0), identity: identity) }
         }
     }
 

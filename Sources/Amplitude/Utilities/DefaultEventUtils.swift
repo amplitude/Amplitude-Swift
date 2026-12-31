@@ -16,8 +16,14 @@ public class DefaultEventUtils {
     }
 
     public func trackAppUpdatedInstalledEvent() {
+        guard let event = makeAppUpdatedInstalledEvent() else { return }
+        amplitude?.track(event: event)
+    }
+
+    /// Records the current app version and returns Installed or Updated if it changed. Accesses storage.
+    func makeAppUpdatedInstalledEvent() -> BaseEvent? {
         guard let amplitude = amplitude else {
-            return
+            return nil
         }
 
         let info = Bundle.main.infoDictionary
@@ -34,7 +40,7 @@ public class DefaultEventUtils {
         }
 
         guard trackAppLifecycles else {
-            return
+            return nil
         }
 
         // Only send one app installed / updated event per instance name, no matter how many times we are
@@ -49,22 +55,23 @@ public class DefaultEventUtils {
         }
 
         guard shouldSendAppInstalled else {
-            return
+            return nil
         }
 
         if previousBuild == nil || previousVersion == nil {
-            amplitude.track(eventType: Constants.AMP_APPLICATION_INSTALLED_EVENT, eventProperties: [
+            return BaseEvent(eventType: Constants.AMP_APPLICATION_INSTALLED_EVENT, eventProperties: [
                 Constants.AMP_APP_BUILD_PROPERTY: currentBuild ?? "",
                 Constants.AMP_APP_VERSION_PROPERTY: currentVersion ?? "",
             ])
         } else if currentBuild != previousBuild || currentVersion != previousVersion {
-            amplitude.track(eventType: Constants.AMP_APPLICATION_UPDATED_EVENT, eventProperties: [
+            return BaseEvent(eventType: Constants.AMP_APPLICATION_UPDATED_EVENT, eventProperties: [
                 Constants.AMP_APP_BUILD_PROPERTY: currentBuild ?? "",
                 Constants.AMP_APP_VERSION_PROPERTY: currentVersion ?? "",
                 Constants.AMP_APP_PREVIOUS_BUILD_PROPERTY: previousBuild ?? "",
                 Constants.AMP_APP_PREVIOUS_VERSION_PROPERTY: previousVersion ?? "",
             ])
         }
+        return nil
     }
 
     func trackAppBackgroundedEvent() {
@@ -72,15 +79,15 @@ public class DefaultEventUtils {
         amplitude.track(eventType: Constants.AMP_APPLICATION_BACKGROUNDED_EVENT)
     }
 
-    func trackAppOpenedEvent(fromBackground: Bool = false) {
-        guard let amplitude = amplitude, trackAppLifecycles else {
-            return
+    func makeAppOpenedEvent(fromBackground: Bool) -> BaseEvent? {
+        guard trackAppLifecycles else {
+            return nil
         }
 
         let info = Bundle.main.infoDictionary
         let currentBuild = info?["CFBundleVersion"] as? String
         let currentVersion = info?["CFBundleShortVersionString"] as? String
-        amplitude.track(eventType: Constants.AMP_APPLICATION_OPENED_EVENT, eventProperties: [
+        return BaseEvent(eventType: Constants.AMP_APPLICATION_OPENED_EVENT, eventProperties: [
             Constants.AMP_APP_BUILD_PROPERTY: currentBuild ?? "",
             Constants.AMP_APP_VERSION_PROPERTY: currentVersion ?? "",
             Constants.AMP_APP_FROM_BACKGROUND_PROPERTY: fromBackground,

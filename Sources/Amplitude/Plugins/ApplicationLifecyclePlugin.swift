@@ -4,6 +4,7 @@ import Foundation
 internal final class ApplicationLifecyclePlugin: UtilityPlugin, ApplicationLifecycleObserver {
     // App lifecycle autocapture is currently supported on UIKit platforms.
     private var utils: DefaultEventUtils?
+    private var didCheckAppVersion = false // trackingQueue only
 
     override func setup(amplitude: Amplitude) {
         super.setup(amplitude: amplitude)
@@ -11,8 +12,13 @@ internal final class ApplicationLifecyclePlugin: UtilityPlugin, ApplicationLifec
         utils = DefaultEventUtils(amplitude: amplitude)
 #endif
         amplitude.appLifecycle.addObserver(self)
-        // Observe transitions and capture initial state before setting up UI autocapture.
+        // Observe transitions before setting up UI autocapture.
         amplitude.appLifecycle.start()
+        // The app may already be active. Report that only after the SDK is created (trackingQueue is suspended until
+        // then) and the current main turn is over, so what the host sets right after creating the SDK applies first.
+        amplitude.trackingQueue.async { [weak amplitude] in
+            DispatchQueue.main.async { amplitude?.appLifecycle.reportCurrentState() }
+        }
 
 #if (os(iOS) || os(tvOS) || os(visionOS) || targetEnvironment(macCatalyst)) && !AMPLITUDE_DISABLE_UIKIT
         updateAutocaptureSetup()
@@ -22,26 +28,27 @@ internal final class ApplicationLifecyclePlugin: UtilityPlugin, ApplicationLifec
 #endif
     }
 
-    func applicationDidFinishLaunching() {
-        amplitude?.trackingQueue.async { [self] in
-            utils?.trackAppUpdatedInstalledEvent()
+    /// The only place that emits Installed, Updated and Opened: they describe the user opening the app, and a launch
+    /// may never reach the foreground.
+    func applicationDidEnterForeground(_ transition: ForegroundTransition) {
+        guard let amplitude else { return }
+        // Do not read the identity here for an activation: it is locked during storage writes, and waiting for them at
+        // launch can deadlock main. A new install also has no device id while the SDK is being created. Tracking reads
+        // the identity in both cases.
+        var identity = transition.viaActivation ? nil : amplitude.identity
+        if identity?.deviceId == nil { identity = nil }
+        let skipsOpened = !transition.viaActivation && amplitude.configuration.optOut
+        amplitude.onEnterForeground(timestamp: transition.timestamp, identity: identity) { [self] in
+            [makeAppUpdatedInstalledEventOnce(),
+             skipsOpened ? nil : utils?.makeAppOpenedEvent(fromBackground: transition.fromBackground)]
+                .compactMap { $0 }
         }
     }
 
-    func applicationDidBecomeActive(launch: Bool) {
-        // Startup historically defers generation, identity capture, and the session timestamp.
-        amplitude?.trackingQueue.async { [self] in
-            if launch {
-                utils?.trackAppUpdatedInstalledEvent()
-            }
-            amplitude?.onEnterForeground(timestamp: Int64(Date().timeIntervalSince1970 * 1000))
-            utils?.trackAppOpenedEvent()
-        }
-    }
-
-    func applicationWillEnterForeground(timestamp: Int64, fromBackground: Bool) {
-        amplitude?.onEnterForeground(timestamp: timestamp)
-        utils?.trackAppOpenedEvent(fromBackground: fromBackground)
+    private func makeAppUpdatedInstalledEventOnce() -> BaseEvent? {
+        guard !didCheckAppVersion else { return nil }
+        didCheckAppVersion = true
+        return utils?.makeAppUpdatedInstalledEvent()
     }
 
     func applicationDidEnterBackground(timestamp: Int64) {
